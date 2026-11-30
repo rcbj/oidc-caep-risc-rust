@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
-use hmac::Mac;
+use hmac::{KeyInit, Mac};
 use p256::ecdsa::signature::Signer as _;
 use p256::elliptic_curve::Generate;
 use rsa::signature::{RandomizedSigner, SignatureEncoding};
@@ -53,16 +53,16 @@ fn ec_jwk(kid: &str, crv: &str, point: &[u8], size: usize) -> Value {
 fn alg_keys() -> &'static AlgKeys {
     static KEYS: OnceLock<AlgKeys> = OnceLock::new();
     KEYS.get_or_init(|| {
-        let mut rng = rand::rngs::OsRng;
+        let mut rng = rand::rng();
         let p256 = p256::ecdsa::SigningKey::generate();
         let p384 = p384::ecdsa::SigningKey::generate();
         let p521 = p521::ecdsa::SigningKey::generate();
         let mut seed = [0u8; 32];
-        rand::RngCore::fill_bytes(&mut rng, &mut seed);
+        rand::Rng::fill_bytes(&mut rng, &mut seed);
         let ed = ed25519_dalek::SigningKey::from_bytes(&seed);
         let rsa = &keys().provider;
         let jwks = vec![
-            json!({"kty": "RSA", "kid": "rsa", "use": "sig", "n": b64url_encode(&rsa.n().to_bytes_be()), "e": b64url_encode(&rsa.e().to_bytes_be())}),
+            json!({"kty": "RSA", "kid": "rsa", "use": "sig", "n": b64url_encode(&rsa.n().to_be_bytes_trimmed_vartime()), "e": b64url_encode(&rsa.e().to_be_bytes_trimmed_vartime())}),
             ec_jwk("p256", "P-256", p256.verifying_key().to_sec1_point(false).as_bytes(), 32),
             ec_jwk("p384", "P-384", p384.verifying_key().to_sec1_point(false).as_bytes(), 48),
             ec_jwk("p521", "P-521", p521::ecdsa::VerifyingKey::from(&p521).to_sec1_point(false).as_bytes(), 66),
@@ -85,7 +85,7 @@ fn kid_for(alg: &str) -> &'static str {
 fn sign_raw(alg: &str, input: &[u8]) -> Vec<u8> {
     let k = alg_keys();
     let rsa = keys().provider.clone();
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     match alg {
         "RS256" => rsa::pkcs1v15::SigningKey::<Sha256>::new(rsa).sign_with_rng(&mut rng, input).to_vec(),
         "RS384" => rsa::pkcs1v15::SigningKey::<Sha384>::new(rsa).sign_with_rng(&mut rng, input).to_vec(),

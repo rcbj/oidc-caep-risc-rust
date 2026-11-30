@@ -37,12 +37,12 @@ pub(crate) struct Keys {
 pub(crate) fn keys() -> &'static Keys {
     static KEYS: OnceLock<Keys> = OnceLock::new();
     KEYS.get_or_init(|| {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let provider = RsaPrivateKey::new(&mut rng, 2048).unwrap();
         let client = RsaPrivateKey::new(&mut rng, 2048).unwrap();
         let client_pem = client.to_pkcs8_pem(LineEnding::LF).unwrap().to_string();
-        let n = b64url_encode(&provider.n().to_bytes_be());
-        let e = b64url_encode(&provider.e().to_bytes_be());
+        let n = b64url_encode(&provider.n().to_be_bytes_trimmed_vartime());
+        let e = b64url_encode(&provider.e().to_be_bytes_trimmed_vartime());
         Keys {
             client_public: client.to_public_key(),
             provider_jwk: json!({"kty": "RSA", "n": n, "e": e, "kid": "op", "alg": "RS256", "use": "sig"}),
@@ -57,7 +57,7 @@ pub(crate) fn sign_id_token(payload: &Value, corrupt: bool) -> String {
     let h = b64url_encode(&serde_json::to_vec(&header).unwrap());
     let p = b64url_encode(&serde_json::to_vec(payload).unwrap());
     let signing = format!("{h}.{p}");
-    let sig = SigningKey::<Sha256>::new(keys().provider.clone()).sign_with_rng(&mut rand::thread_rng(), signing.as_bytes()).to_vec();
+    let sig = SigningKey::<Sha256>::new(keys().provider.clone()).sign_with_rng(&mut rand::rng(), signing.as_bytes()).to_vec();
     let mut encoded = URL_SAFE_NO_PAD.encode(sig);
     if corrupt && !encoded.is_empty() {
         let flip = if encoded.starts_with('A') { 'B' } else { 'A' };
@@ -268,7 +268,7 @@ fn handle(stub: &Stub, req: &Req) -> (u16, Vec<(String, String)>, Vec<u8>) {
         }
         let values = form(&req.body);
         let mut buf = [0u8; 8];
-        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut buf);
+        rand::Rng::fill_bytes(&mut rand::rng(), &mut buf);
         let request_uri = format!("urn:par:{}", URL_SAFE_NO_PAD.encode(buf));
         stub.pushed.lock().unwrap().insert(request_uri.clone(), values);
         return json_res(201, json!({"request_uri": request_uri, "expires_in": 60}));
@@ -285,7 +285,7 @@ fn handle(stub: &Stub, req: &Req) -> (u16, Vec<(String, String)>, Vec<u8>) {
             return json_res(400, json!({"error": "invalid_request"}));
         }
         let mut buf = [0u8; 16];
-        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut buf);
+        rand::Rng::fill_bytes(&mut rand::rng(), &mut buf);
         let code = URL_SAFE_NO_PAD.encode(buf);
         let mut row = HashMap::new();
         row.insert("sub".into(), "user-1".into());
@@ -363,8 +363,8 @@ fn metadata(stub: &Stub) -> Value {
 fn token_for(stub: &Stub, row: &HashMap<String, String>) -> Value {
     let mut a = [0u8; 16];
     let mut r = [0u8; 16];
-    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut a);
-    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut r);
+    rand::Rng::fill_bytes(&mut rand::rng(), &mut a);
+    rand::Rng::fill_bytes(&mut rand::rng(), &mut r);
     let access_token = URL_SAFE_NO_PAD.encode(a);
     let refresh_token = URL_SAFE_NO_PAD.encode(r);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
@@ -734,13 +734,13 @@ pub(crate) struct SsfKeys {
 pub(crate) fn ssf_keys() -> &'static SsfKeys {
     static KEYS: OnceLock<SsfKeys> = OnceLock::new();
     KEYS.get_or_init(|| {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let private = RsaPrivateKey::new(&mut rng, 2048).unwrap();
         let other = RsaPrivateKey::new(&mut rng, 2048).unwrap();
         let mut jwk = JsonMap::new();
         jwk.insert("kty".into(), json!("RSA"));
-        jwk.insert("n".into(), json!(b64url_encode(&private.n().to_bytes_be())));
-        jwk.insert("e".into(), json!(b64url_encode(&private.e().to_bytes_be())));
+        jwk.insert("n".into(), json!(b64url_encode(&private.n().to_be_bytes_trimmed_vartime())));
+        jwk.insert("e".into(), json!(b64url_encode(&private.e().to_be_bytes_trimmed_vartime())));
         jwk.insert("kid".into(), json!("k1"));
         jwk.insert("alg".into(), json!("RS256"));
         jwk.insert("use".into(), json!("sig"));
@@ -752,7 +752,7 @@ pub(crate) fn sign_set(payload: &Value, key: &RsaPrivateKey, header: Value) -> S
     let h = b64url_encode(&serde_json::to_vec(&header).unwrap());
     let p = b64url_encode(&serde_json::to_vec(payload).unwrap());
     let signing = format!("{h}.{p}");
-    let sig = SigningKey::<Sha256>::new(key.clone()).sign_with_rng(&mut rand::thread_rng(), signing.as_bytes()).to_vec();
+    let sig = SigningKey::<Sha256>::new(key.clone()).sign_with_rng(&mut rand::rng(), signing.as_bytes()).to_vec();
     format!("{signing}.{}", URL_SAFE_NO_PAD.encode(sig))
 }
 
@@ -1012,7 +1012,7 @@ fn handle_tx(tx: &Transmitter, req: &Req) -> (u16, Vec<(String, String)>, Vec<u8
 
 pub(crate) fn deliver(tx: &Transmitter, event_type: &str, sub_id: Value, extra: Value, key: Option<&RsaPrivateKey>) -> String {
     let mut buf = [0u8; 16];
-    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut buf);
+    rand::Rng::fill_bytes(&mut rand::rng(), &mut buf);
     let jti = format!("{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
         buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7], buf[8], buf[9], buf[10], buf[11], buf[12], buf[13], buf[14], buf[15]);
     let mut event = json!({"event_timestamp": 1});
