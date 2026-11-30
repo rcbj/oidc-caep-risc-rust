@@ -40,6 +40,8 @@ mod demo_pep_test;
 #[cfg(all(test, feature = "pep"))]
 mod pep_test;
 #[cfg(test)]
+mod concurrency_test;
+#[cfg(test)]
 mod profile_test;
 #[cfg(test)]
 mod proxy_gaps_test;

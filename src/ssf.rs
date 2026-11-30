@@ -454,11 +454,20 @@ pub struct SignalsReceiver {
     /// The subjects the transmitter accepted from Add Subject (by key), so
     /// Remove Subject goes only for those.
     added: Arc<Mutex<HashSet<String>>>,
+    /// One lock per subject being added or removed, so the decision (is a
+    /// sign-in of theirs still tracked, and is the subject added?) and the
+    /// call that follows it are one step per person, in order.
+    subject_locks: SubjectLocks,
     index: Arc<Mutex<SessionIndex>>,
     shared: Arc<Mutex<Shared>>,
     stop: Arc<(Mutex<bool>, Condvar)>,
     thread: Mutex<Option<JoinHandle<()>>>,
+    /// Held for the whole of `start` and `stop`: concurrent starts make one
+    /// stream and one poll thread, and a stop never races a start half done.
+    lifecycle: Mutex<()>,
 }
+
+type SubjectLocks = Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>;
 
 impl SignalsReceiver {
     pub fn new(transmitter: &str, on_end: Arc<dyn Fn(Vec<String>, SignalEvent) + Send + Sync>, opts: ReceiverOptions) -> Result<Self, OidcError> {
@@ -508,6 +517,7 @@ impl SignalsReceiver {
             on_error: opts.on_error,
             add_subjects,
             added: Arc::new(Mutex::new(HashSet::new())),
+            subject_locks: Arc::new(Mutex::new(HashMap::new())),
             index: Arc::new(Mutex::new(SessionIndex::new(0))),
             shared: Arc::new(Mutex::new(Shared {
                 config: None,
@@ -526,6 +536,7 @@ impl SignalsReceiver {
             })),
             stop: Arc::new((Mutex::new(false), Condvar::new())),
             thread: Mutex::new(None),
+            lifecycle: Mutex::new(()),
         })
     }
 
@@ -556,9 +567,9 @@ impl SignalsReceiver {
         };
         let worker = self.worker();
         if let Some(old) = replaced {
-            worker.subject_gone(&old);
+            worker.reconcile_subject(&old);
         }
-        worker.subject_added(&session);
+        worker.reconcile_subject(&session);
     }
 
     /// Stops following a local sign-in. When it was the person's last one
@@ -567,7 +578,7 @@ impl SignalsReceiver {
     pub fn untrack(&self, local_id: &str) {
         let gone = self.index.lock().unwrap_or_else(|e| e.into_inner()).take(local_id);
         if let Some(gone) = gone {
-            self.worker().subject_gone(&gone);
+            self.worker().reconcile_subject(&gone);
         }
     }
 
@@ -586,6 +597,7 @@ impl SignalsReceiver {
     /// Finds or creates the stream and starts polling it on a thread of its own.
     /// A failure is also recorded in `health()`.
     pub fn start(&self) -> Result<(), OidcError> {
+        let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         let result = self.start_inner();
         if let Err(err) = &result {
             let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -647,7 +659,7 @@ impl SignalsReceiver {
         // The people tracked before the stream was known: Add Subject now.
         let tracked: Vec<JsonMap> = self.index.lock().unwrap_or_else(|e| e.into_inner()).live();
         for session in &tracked {
-            worker.subject_added(session);
+            worker.reconcile_subject(session);
         }
         let handle = thread::spawn(move || worker.loop_poll());
         *self.thread.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
@@ -658,6 +670,7 @@ impl SignalsReceiver {
     /// thread is woken at once; only a transmitter call already in flight is waited
     /// for (at most the HTTP timeout, 15 s).
     pub fn stop(&self) {
+        let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         {
             let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
             shared.running = false;
@@ -704,6 +717,7 @@ impl SignalsReceiver {
             on_error: self.on_error.clone(),
             add_subjects: self.add_subjects,
             added: Arc::clone(&self.added),
+            subject_locks: Arc::clone(&self.subject_locks),
             index: Arc::clone(&self.index),
             shared: Arc::clone(&self.shared),
             stop: Arc::clone(&self.stop),
@@ -723,6 +737,7 @@ struct Worker {
     on_error: Option<Arc<dyn Fn(&str) + Send + Sync>>,
     add_subjects: bool,
     added: Arc<Mutex<HashSet<String>>>,
+    subject_locks: SubjectLocks,
     index: Arc<Mutex<SessionIndex>>,
     shared: Arc<Mutex<Shared>>,
     stop: Arc<(Mutex<bool>, Condvar)>,
@@ -769,26 +784,48 @@ impl Worker {
         (!endpoint.is_empty() && !stream_id.is_empty()).then_some((endpoint, stream_id))
     }
 
-    /// Add Subject for `session`'s person, unless switched off, there is no
-    /// endpoint (or the receiver is not running), or the transmitter
-    /// already accepted that subject.
-    fn subject_added(&self, session: &JsonMap) {
+    /// Brings the transmitter's view of `session`'s person in line with the
+    /// index: Add Subject while a live sign-in of theirs is tracked and the
+    /// subject is not yet added, Remove Subject once none is and it was.
+    /// `track` and `untrack` change the index first and then call this, so
+    /// whichever call runs last sees the final state. The decision and the
+    /// call are made under the person's own lock, so concurrent sign-ins and
+    /// sign-outs of one person are ordered, and other people never wait.
+    fn reconcile_subject(&self, session: &JsonMap) {
         if !self.add_subjects {
             return;
         }
-        let Some((endpoint, stream_id)) = self.subject_endpoint("add_subject_endpoint") else { return };
         let Some(subject) = self.subject_of_session(session) else { return };
         let key = subject.to_string();
-        if self.added.lock().unwrap_or_else(|e| e.into_inner()).contains(&key) {
-            return;
+        let lock = Arc::clone(self.subject_locks.lock().unwrap_or_else(|e| e.into_inner()).entry(key.clone()).or_default());
+        {
+            let _person = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let wanted = self.index.lock().unwrap_or_else(|e| e.into_inner()).live().iter().any(|other| self.subject_of_session(other).map(|s| s.to_string()).as_deref() == Some(key.as_str()));
+            let added = self.added.lock().unwrap_or_else(|e| e.into_inner()).contains(&key);
+            let format = subject["format"].as_str().unwrap_or("").to_string();
+            if wanted && !added {
+                if let Some((endpoint, stream_id)) = self.subject_endpoint("add_subject_endpoint") {
+                    // The person comes from an ID token this library verified, issued by
+                    // the provider that is this transmitter (section 8.1.3.2).
+                    let body = serde_json::json!({"stream_id": stream_id, "subject": subject, "verified": true});
+                    let what = format!("Add Subject ({format}) for a signed-in person on stream {stream_id}");
+                    if self.subject_call(&endpoint, &body, &what, true) {
+                        self.added.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
+                    }
+                }
+            } else if !wanted && added {
+                if let Some((endpoint, stream_id)) = self.subject_endpoint("remove_subject_endpoint") {
+                    self.added.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+                    let body = serde_json::json!({"stream_id": stream_id, "subject": subject});
+                    let what = format!("Remove Subject ({format}) for a signed-out person on stream {stream_id}");
+                    self.subject_call(&endpoint, &body, &what, false);
+                }
+            }
         }
-        let format = subject["format"].as_str().unwrap_or("").to_string();
-        // The person comes from an ID token this library verified, issued by
-        // the provider that is this transmitter (section 8.1.3.2).
-        let body = serde_json::json!({"stream_id": stream_id, "subject": subject, "verified": true});
-        let what = format!("Add Subject ({format}) for a signed-in person on stream {stream_id}");
-        if self.subject_call(&endpoint, &body, &what, true) {
-            self.added.lock().unwrap_or_else(|e| e.into_inner()).insert(key);
+        let mut locks = self.subject_locks.lock().unwrap_or_else(|e| e.into_inner());
+        // The map's reference and this one: nobody else is deciding for this person.
+        if Arc::strong_count(&lock) == 2 {
+            locks.remove(&key);
         }
     }
 
@@ -804,32 +841,6 @@ impl Worker {
         let body = serde_json::json!({"stream_id": stream_id, "subject": {"format": "opaque", "id": application}, "verified": true});
         let what = format!("Add Subject (opaque) for the application on stream {stream_id}");
         self.subject_call(&endpoint, &body, &what, true);
-    }
-
-    /// Remove Subject for `session`'s person (already untracked) when no
-    /// tracked sign-in of theirs remains and the transmitter had accepted
-    /// the subject.
-    fn subject_gone(&self, session: &JsonMap) {
-        if !self.add_subjects {
-            return;
-        }
-        let Some(subject) = self.subject_of_session(session) else { return };
-        let key = subject.to_string();
-        if !self.added.lock().unwrap_or_else(|e| e.into_inner()).contains(&key) {
-            return;
-        }
-        let remaining = self.index.lock().unwrap_or_else(|e| e.into_inner()).live();
-        if remaining.iter().any(|other| self.subject_of_session(other).map(|s| s.to_string()).as_deref() == Some(key.as_str())) {
-            return;
-        }
-        let Some((endpoint, stream_id)) = self.subject_endpoint("remove_subject_endpoint") else { return };
-        if !self.added.lock().unwrap_or_else(|e| e.into_inner()).remove(&key) {
-            return;
-        }
-        let format = subject["format"].as_str().unwrap_or("").to_string();
-        let body = serde_json::json!({"stream_id": stream_id, "subject": subject});
-        let what = format!("Remove Subject ({format}) for a signed-out person on stream {stream_id}");
-        self.subject_call(&endpoint, &body, &what, false);
     }
 
     /// One subject call, counted in `health()`; a refusal or failure goes to
@@ -1123,7 +1134,7 @@ impl Worker {
                     // On the poll thread, inline: Remove Subject for a person
                     // whose last sign-in here the event ended.
                     for session in &gone {
-                        self.subject_gone(session);
+                        self.reconcile_subject(session);
                     }
                 }
             }
@@ -1148,7 +1159,15 @@ impl Worker {
             return Vec::new();
         }
         if let Some(idp) = subject.get("idpSession").filter(|v| !v.is_empty()) {
-            let found = self.index.lock().unwrap_or_else(|e| e.into_inner()).find(|session| map_str(session, "idp_session") == *idp);
+            // When the event also names the person, a session of somebody else
+            // that happens to carry the same provider session id is not theirs.
+            let person = subject.get("person").filter(|v| !v.is_empty());
+            let found = self.index.lock().unwrap_or_else(|e| e.into_inner()).find(|session| {
+                map_str(session, "idp_session") == *idp && person.map_or(true, |p| {
+                    let mine = map_str(session, "person");
+                    mine.is_empty() || mine == *p
+                })
+            });
             if !found.is_empty() || event_type == Event::get("sessionRevoked") {
                 return found;
             }

@@ -108,7 +108,11 @@ impl Page {
 
 /// One request to the demo, as a browser sends it: the cookie, no redirect followed.
 fn call(demo: &Demo, method: &str, path: &str, cookie: &str) -> Page {
-    let port = demo.url.rsplit(':').next().unwrap();
+    call_url(&demo.url, method, path, cookie)
+}
+
+fn call_url(url: &str, method: &str, path: &str, cookie: &str) -> Page {
+    let port = url.rsplit(':').next().unwrap();
     let mut stream = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
     let cookie = if cookie.is_empty() { String::new() } else { format!("Cookie: {cookie}\r\n") };
@@ -324,4 +328,111 @@ fn the_demo_follows_every_sign_in_at_the_transmitter() {
     assert_eq!(call(&demo, "POST", "/logout", &third).status, 303);
     assert_eq!(removed(), vec![subject(DENIED), subject(ALLOWED)], "the allowed user's last sign-in ended");
     assert!(!removed().contains(&application), "the application is never removed");
+}
+
+// ---- concurrency (#49) -------------------------------------------------------------
+
+/// `/live-status` for `cookie`: whether signed in, and as whom.
+fn live(demo: &Demo, cookie: &str) -> Value {
+    serde_json::from_str(&call(demo, "GET", "/live-status", cookie).body).unwrap()
+}
+
+#[test]
+fn concurrency_the_demo_serves_several_users_at_once_each_seeing_only_their_own_session() {
+    let demo = start_demo("concurrent-users");
+    let users: Vec<String> = (0..8).map(|i| format!("conc-{i}")).collect();
+    let cookies: Vec<String> = users.iter().map(|user| sign_in(&demo, user, Some(ACR))).collect();
+    let demo = std::sync::Arc::new(demo);
+    for round in 0..3 {
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(users.len()));
+        let handles: Vec<_> = users
+            .iter()
+            .zip(&cookies)
+            .map(|(user, cookie)| {
+                let (demo, barrier, user, cookie) = (std::sync::Arc::clone(&demo), std::sync::Arc::clone(&barrier), user.clone(), cookie.clone());
+                thread::spawn(move || {
+                    barrier.wait();
+                    (user, live(&demo, &cookie), call(&demo, "GET", "/", &cookie).heading())
+                })
+            })
+            .collect();
+        for h in handles {
+            let (user, status, heading) = h.join().unwrap();
+            let who = status["subject"].as_str().unwrap_or("").to_string();
+            assert_eq!(status["signedIn"], json!(true), "round {round}: {user} is signed in");
+            assert!(who.contains(&user), "round {round}: {user} sees {who}");
+            assert!(heading.contains(&user), "round {round}: {user}'s page names them: {heading}");
+            for other in users.iter().filter(|o| **o != user) {
+                assert!(!who.contains(other.as_str()), "round {round}: {user} sees {other}'s session");
+            }
+        }
+    }
+    assert_eq!(call(&demo, "POST", "/logout", &cookies[0]).status, 303);
+    assert_eq!(live(&demo, &cookies[0])["signedIn"], json!(false), "the user who signed out is signed out");
+    for (user, cookie) in users.iter().zip(&cookies).skip(1) {
+        assert_eq!(live(&demo, cookie)["signedIn"], json!(true), "{user} is still signed in after another user's sign-out");
+    }
+}
+
+/// Waits until the demo has accepted the SET `jti`.
+fn wait_for_event(demo: &Demo, cookie: &str, jti: &str) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let status = live(demo, cookie);
+        if status["events"].as_array().is_some_and(|list| list.iter().any(|e| e["jti"] == json!(jti))) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the demo never received {jti}: {status}");
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn concurrency_a_session_revoked_about_one_user_never_ends_another_users_session() {
+    let tx = crate::suite::start_transmitter();
+    let demo = start_demo_with("revoked-other", json!({"ssf": {"transmitter": tx.url, "pollIntervalMs": 200}}));
+    const REVOKED: &str = "https://schemas.openid.net/secevent/caep/event-type/session-revoked";
+    let about = |person: &str| json!({"format": "complex", "user": {"format": "iss_sub", "iss": tx.url, "sub": person}, "session": {"format": "opaque", "id": "a-session-this-demo-never-saw"}});
+    // Only the denied user is signed in. An event about the allowed user,
+    // naming a provider session nobody here has, used to end the demo's
+    // only session: the denied user's.
+    let denied = sign_in(&demo, DENIED, Some(ACR));
+    let jti = crate::suite::deliver(tx, REVOKED, about(ALLOWED), json!({}), None);
+    wait_for_event(&demo, &denied, &jti);
+    assert_eq!(live(&demo, &denied)["signedIn"], json!(true), "an event about somebody else leaves this user signed in");
+    // With both signed in, an event about the allowed user ends theirs only.
+    let allowed = sign_in(&demo, ALLOWED, Some(ACR));
+    let jti = crate::suite::deliver(tx, REVOKED, about(ALLOWED), json!({}), None);
+    wait_for_event(&demo, &denied, &jti);
+    assert_eq!(live(&demo, &allowed)["signedIn"], json!(false), "the person the event is about is signed out");
+    assert_eq!(live(&demo, &denied)["signedIn"], json!(true), "the other user is not");
+    // A simple subject naming the person ends that person's sessions too.
+    let again = sign_in(&demo, ALLOWED, Some(ACR));
+    let jti = crate::suite::deliver(tx, REVOKED, json!({"format": "iss_sub", "iss": tx.url, "sub": ALLOWED}), json!({}), None);
+    wait_for_event(&demo, &denied, &jti);
+    assert_eq!(live(&demo, &again)["signedIn"], json!(false));
+    assert_eq!(live(&demo, &denied)["signedIn"], json!(true));
+}
+
+#[test]
+fn concurrency_the_demo_answers_a_burst_on_a_bounded_pool() {
+    let app = demo::new_app("/nonexistent/oidc.json".into(), String::new(), false, vec![7u8; 32], false);
+    let server: &'static tiny_http::Server = Box::leak(Box::new(tiny_http::Server::http("127.0.0.1:0").unwrap()));
+    let port = server.server_addr().to_ip().unwrap().port();
+    thread::spawn(move || demo::serve_with(app, server, 2));
+    let url = std::sync::Arc::new(format!("http://127.0.0.1:{port}"));
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(24));
+    let handles: Vec<_> = (0..24)
+        .map(|_| {
+            let (url, barrier) = (std::sync::Arc::clone(&url), std::sync::Arc::clone(&barrier));
+            thread::spawn(move || {
+                barrier.wait();
+                call_url(&url, "GET", "/healthz", "").status
+            })
+        })
+        .collect();
+    for h in handles {
+        assert_eq!(h.join().unwrap(), 200, "two workers answer every request of a burst of 24");
+    }
+    assert_eq!(demo::worker_count(), 32, "the default pool");
 }
