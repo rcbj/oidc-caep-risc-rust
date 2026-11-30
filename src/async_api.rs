@@ -79,6 +79,33 @@ impl RelyingParty {
         blocking(move || rp.client_credentials(&scope)).await
     }
 
+    /// `refresh_session`: a refresh now, whatever the token has left.
+    pub async fn refresh_session_async(self: &Arc<Self>, session_id: String) -> Result<Login, OidcError> {
+        let rp = Arc::clone(self);
+        blocking(move || rp.refresh_session(&session_id)).await
+    }
+
+    /// `decide`, off the runtime's threads: in `central` mode (and for a
+    /// `local` PEP's fallback) a decision may be an HTTP call to the service.
+    #[cfg(feature = "pep")]
+    pub async fn decide_async(self: &Arc<Self>, login: Login, access: crate::pep::Access) -> crate::pep::Decision {
+        let rp = Arc::clone(self);
+        match tokio::task::spawn_blocking(move || rp.decide(&login, &access)).await {
+            Ok(decision) => decision,
+            Err(err) => crate::pep::Decision::Unavailable { why: format!("the decision did not complete: {err}") },
+        }
+    }
+
+    /// `decide_session`, off the runtime's threads.
+    #[cfg(feature = "pep")]
+    pub async fn decide_session_async(self: &Arc<Self>, session_id: String, access: crate::pep::Access) -> crate::pep::Decision {
+        let rp = Arc::clone(self);
+        match tokio::task::spawn_blocking(move || rp.decide_session(&session_id, &access)).await {
+            Ok(decision) => decision,
+            Err(err) => crate::pep::Decision::Unavailable { why: format!("the decision did not complete: {err}") },
+        }
+    }
+
     /// `userinfo`.
     pub async fn userinfo_async(self: &Arc<Self>, access_token: String, token_type: String, expected_sub: String) -> Result<JsonMap, OidcError> {
         let rp = Arc::clone(self);

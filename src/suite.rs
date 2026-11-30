@@ -52,7 +52,7 @@ pub(crate) fn keys() -> &'static Keys {
     })
 }
 
-fn sign_id_token(payload: &Value, corrupt: bool) -> String {
+pub(crate) fn sign_id_token(payload: &Value, corrupt: bool) -> String {
     let header = json!({"alg": "RS256", "kid": "op", "typ": "JWT"});
     let h = b64url_encode(&serde_json::to_vec(&header).unwrap());
     let p = b64url_encode(&serde_json::to_vec(payload).unwrap());

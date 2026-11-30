@@ -6,7 +6,7 @@ use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use oidc_caep_risc::{is_loopback, resolve_config, Event, Login, MemorySessionStore, ReceiverOptions, RelyingParty, SessionStore, SignalEvent, SignalsReceiver, Transaction, DEFAULT_SESSION_MAX_ENTRIES, DEFAULT_SESSION_TTL_SEC};
+use oidc_caep_risc::{is_loopback, resolve_config, Event, Login, ReceiverOptions, RelyingParty, SignalEvent, SignalsReceiver, Transaction};
 use serde_json::{json, Value};
 use hmac::Mac;
 use sha2::Sha256;
@@ -246,9 +246,9 @@ fn fill_from_userinfo(app: &Arc<App>, rp: &RelyingParty, sid: &str, login: &mut 
             if login.email.is_empty() {
                 login.email = get("email");
             }
-            if let Some(store) = app.store.lock().unwrap().as_ref() {
-                store.set(sid, login.clone());
-            }
+            // Written back only while the session is still cached: a sign-out
+            // or a CAEP event that ended it meanwhile is not undone.
+            rp.update_session(sid, login.clone());
             format!("UserInfo at sign-in, {}:\n{}", utc(now()), serde_json::to_string_pretty(&Value::Object(claims.into_iter().collect())).unwrap_or_default())
         }
         Err(err) => format!("UserInfo at sign-in refused, {}: {err}", utc(now())),
@@ -280,20 +280,19 @@ fn session_userinfo(app: &Arc<App>, request: Request) {
 fn session_refresh(app: &Arc<App>, request: Request) {
     let sid = cookie_value(&request, "oidc_session");
     let (rp, _) = relying_party(app);
-    let store = app.store.lock().unwrap().clone();
-    let (Some(rp), Some(store), Some(_)) = (rp, store, session_of(app, &request)) else {
+    let (Some(rp), Some(_)) = (rp, session_of(app, &request)) else {
         redirect(request, 303, "/", &[]);
         return;
     };
-    let Some(login) = rp.session(&sid).filter(|l| !l.refresh_token.is_empty()) else {
+    if rp.session(&sid).filter(|l| !l.refresh_token.is_empty()).is_none() {
         redirect(request, 303, "/?done=refresh-refused#token-card", &[]);
         return;
-    };
-    match rp.refresh(&login.refresh_token, "", Some(&login)) {
-        Ok(mut refreshed) => {
-            refreshed.session_id = sid.clone();
+    }
+    // The library refreshes under the session's own lock, and writes nothing
+    // back for a session a sign-out or a CAEP event removed meanwhile.
+    match rp.refresh_session(&sid) {
+        Ok(refreshed) => {
             let expiry = refreshed.expires_at;
-            store.set(&sid, refreshed);
             let mut all = app.refreshes.lock().unwrap();
             let entry = all.entry(sid).or_default();
             entry.count += 1;
@@ -395,13 +394,13 @@ pub(crate) struct App {
     rp: Mutex<Option<Arc<RelyingParty>>>,
     rp_err: Mutex<Option<String>>,
     loaded: Mutex<bool>,
-    receiver: Mutex<Option<SignalsReceiver>>,
+    /// Made with the relying party, before any sign-in can be tracked, and
+    /// shared: `track`, `untrack` and `verify` are called on a clone, never
+    /// while this lock is held, because they may make an HTTP call.
+    receiver: Mutex<Option<Arc<SignalsReceiver>>>,
     state: Mutex<String>,
     events: Mutex<Vec<LiveEvent>>,
     event_seq: std::sync::atomic::AtomicU64,
-    /// The relying party's session cache, the demo's own instance of the
-    /// library's store, so Force refresh can put a refreshed sign-in back.
-    store: Mutex<Option<Arc<MemorySessionStore>>>,
     /// Per session: refreshes seen, the last one's time, the expiry last seen.
     refreshes: Mutex<HashMap<String, Refreshes>>,
     /// Per session: the last UserInfo answer (or why there is none).
@@ -479,19 +478,35 @@ pub(crate) fn new_app(config_path: String, public_url: String, public_given: boo
         state: Mutex::new(String::new()),
         events: Mutex::new(Vec::new()),
         event_seq: std::sync::atomic::AtomicU64::new(0),
-        store: Mutex::new(None),
         refreshes: Mutex::new(HashMap::new()),
         userinfo: Mutex::new(HashMap::new()),
     })
 }
 
-/// Answers every request `server` receives, each on its own thread, through
-/// `route`, until the server is dropped.
+/// How many requests the demo answers at once (`DEMO_WORKERS`, default 32).
+pub(crate) fn worker_count() -> usize {
+    std::env::var("DEMO_WORKERS").ok().and_then(|raw| raw.parse::<usize>().ok()).filter(|n| *n > 0).unwrap_or(32).min(1024)
+}
+
+/// Answers the requests `server` receives through `route` on a fixed pool of
+/// `worker_count()` threads, until the server is dropped. Requests from many
+/// users are answered in parallel, and a burst waits in the listener's queue
+/// instead of starting a thread per request.
 pub(crate) fn serve(app: Arc<App>, server: &tiny_http::Server) {
-    for request in server.incoming_requests() {
-        let app = Arc::clone(&app);
-        let _ = std::thread::spawn(move || route(app, request));
-    }
+    serve_with(app, server, worker_count());
+}
+
+pub(crate) fn serve_with(app: Arc<App>, server: &tiny_http::Server, workers: usize) {
+    std::thread::scope(|scope| {
+        for _ in 0..workers.max(1) {
+            let app = Arc::clone(&app);
+            scope.spawn(move || {
+                while let Ok(request) = server.recv() {
+                    route(Arc::clone(&app), request);
+                }
+            });
+        }
+    });
 }
 
 fn route(app: Arc<App>, request: Request) {
@@ -830,7 +845,11 @@ fn callback(app: &Arc<App>, request: Request, url: &str) {
             // token says; UserInfo checks its `sub` is this sign-in's.
             // A refused call costs the name, never the sign-in.
             fill_from_userinfo(app, &rp, &sid, &mut login);
-            if let Some(receiver) = app.receiver.lock().unwrap().as_ref() {
+            // The session is stored before the receiver follows it, so an
+            // event about this person that arrives at once finds it.
+            app.sessions.lock().unwrap().insert(sid.clone(), Session { login: login.clone(), expires: now() + 8.0 * 3600.0 });
+            let receiver = app.receiver.lock().unwrap().clone();
+            if let Some(receiver) = receiver {
                 let mut session = serde_json::Map::new();
                 session.insert("local_id".into(), json!(sid));
                 session.insert("person".into(), json!(login.subject));
@@ -842,7 +861,6 @@ fn callback(app: &Arc<App>, request: Request, url: &str) {
                 }
                 receiver.track(session);
             }
-            app.sessions.lock().unwrap().insert(sid.clone(), Session { login, expires: now() + 8.0 * 3600.0 });
             redirect(request, 303, "/", &[clear, cookie(app, "oidc_session", &sid, "/", 8 * 3600)]);
         }
         Err(err) => {
@@ -861,13 +879,18 @@ fn logout(app: &Arc<App>, request: Request) {
         if let Some(rp) = app.rp.lock().unwrap().as_ref() {
             rp.remove_session(&sid);
         }
-        if let Some(receiver) = app.receiver.lock().unwrap().as_ref() {
+        let receiver = app.receiver.lock().unwrap().clone();
+        if let Some(receiver) = receiver {
             receiver.untrack(&sid);
         }
     }
     redirect(request, 303, "/", &[cookie(app, "oidc_session", "", "/", 0)]);
 }
 
+/// The relying party, made once. The receiver is MADE under the same lock,
+/// so no request can complete a sign-in before there is a receiver to track
+/// it; it is STARTED after the lock is released (a network call), and a
+/// sign-in tracked meanwhile is added to the stream when it starts.
 fn relying_party(app: &Arc<App>) -> (Option<Arc<RelyingParty>>, Option<String>) {
     let mut loaded = app.loaded.lock().unwrap();
     if !*loaded {
@@ -875,8 +898,12 @@ fn relying_party(app: &Arc<App>) -> (Option<Arc<RelyingParty>>, Option<String>) 
         match load(app) {
             Ok(rp) => {
                 *app.rp.lock().unwrap() = Some(Arc::new(rp));
+                let receiver = make_receiver(app);
+                *app.receiver.lock().unwrap() = receiver.clone();
                 drop(loaded);
-                start_receiver(app);
+                if let Some(receiver) = receiver {
+                    start_receiver(app, receiver);
+                }
                 let err = app.rp_err.lock().unwrap().clone();
                 return (app.rp.lock().unwrap().clone(), err);
             }
@@ -911,33 +938,22 @@ fn load(app: &Arc<App>) -> Result<RelyingParty, String> {
     let base = std::path::Path::new(&app.config_path).parent().unwrap_or(std::path::Path::new("."));
     let resolved = resolve_config(obj, &base.to_string_lossy()).map_err(|err| err.to_string())?;
     let rp = RelyingParty::create(resolved).map_err(|err| err.to_string())?;
-    // The same store the library builds, with the same limits, held here too.
-    let store = Arc::new(MemorySessionStore::new(
-        rp.config().get("sessionMaxEntries").and_then(|v| v.as_u64()).map_or(DEFAULT_SESSION_MAX_ENTRIES, |n| n as usize),
-        rp.config().get("sessionTtlSec").and_then(|v| v.as_u64()).unwrap_or(DEFAULT_SESSION_TTL_SEC),
-    ));
-    rp.set_session_store(Arc::clone(&store) as Arc<dyn SessionStore>);
-    *app.store.lock().unwrap() = Some(store);
     Ok(rp)
 }
 
-fn start_receiver(app: &Arc<App>) {
+fn make_receiver(app: &Arc<App>) -> Option<Arc<SignalsReceiver>> {
     let (rp, transmitter, interval, client_id, ca) = {
-        let Some(rp) = app.rp.lock().unwrap().clone() else {
-            return;
-        };
+        let rp = app.rp.lock().unwrap().clone()?;
         if rp.config().get("signals") == Some(&Value::Bool(false)) || rp.config().get("ssf").is_none() {
             if rp.config().get("signals") == Some(&Value::Bool(false)) {
                 *app.state.lock().unwrap() = "not configured (signals are off)".into();
             }
-            return;
+            return None;
         }
-        let Some(ssf) = rp.config().get("ssf").and_then(|v| v.as_object()) else {
-            return;
-        };
+        let ssf = rp.config().get("ssf").and_then(|v| v.as_object())?;
         let transmitter = ssf.get("transmitter").and_then(|v| v.as_str()).unwrap_or("").to_string();
         if transmitter.is_empty() {
-            return;
+            return None;
         }
         let interval = ssf.get("pollIntervalMs").and_then(|v| v.as_i64()).or_else(|| ssf.get("pollIntervalMs").and_then(|v| v.as_u64().map(|n| n as i64))).filter(|n| *n > 0).unwrap_or(5000);
         let client_id = rp.config().get("clientId").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -961,19 +977,33 @@ fn start_receiver(app: &Arc<App>) {
         poll_interval_ms: interval,
         ..ReceiverOptions::default()
     });
-    let receiver = receiver.map(|receiver| {
-        receiver.on("*", move |event| remember_live_event(&events_app, event));
-        receiver
-    });
-    match receiver.and_then(|receiver| receiver.start().map(|_| receiver)) {
+    match receiver {
         Ok(receiver) => {
+            receiver.on("*", move |event| remember_live_event(&events_app, event));
+            Some(Arc::new(receiver))
+        }
+        Err(err) => {
+            *app.state.lock().unwrap() = format!("not running: {err}");
+            eprintln!("ssf: the receiver was not made: {err}");
+            None
+        }
+    }
+}
+
+fn start_receiver(app: &Arc<App>, receiver: Arc<SignalsReceiver>) {
+    let transmitter = app.rp.lock().unwrap().as_ref().and_then(|rp| rp.config().get("ssf").and_then(|v| v.get("transmitter")).and_then(|v| v.as_str()).map(str::to_string)).unwrap_or_default();
+    match receiver.start() {
+        Ok(()) => {
             let stream = receiver.stream().and_then(|s| s.get("stream_id").and_then(|v| v.as_str()).map(|s| s.to_string())).unwrap_or_default();
             *app.state.lock().unwrap() = format!("polling stream {stream} at {transmitter}");
-            *app.receiver.lock().unwrap() = Some(receiver);
         }
         Err(err) => {
             *app.state.lock().unwrap() = format!("not running: {err}");
             eprintln!("ssf: the receiver did not start: {err}");
+            let mut held = app.receiver.lock().unwrap();
+            if held.as_ref().is_some_and(|r| Arc::ptr_eq(r, &receiver)) {
+                *held = None;
+            }
         }
     }
 }
@@ -1000,7 +1030,8 @@ fn verify_signals(app: &Arc<App>, request: Request) {
         return;
     }
     let state = format!("demo-{}", app.event_seq.load(std::sync::atomic::Ordering::Relaxed) + 1);
-    let outcome = match app.receiver.lock().unwrap().as_ref().map(|r| r.verify(&state)) {
+    let receiver = app.receiver.lock().unwrap().clone();
+    let outcome = match receiver.map(|r| r.verify(&state)) {
         Some(Ok(())) => "sent",
         Some(Err(err)) => {
             eprintln!("ssf: verification request refused: {err}");
@@ -1037,25 +1068,47 @@ fn remember_live_event(app: &Arc<App>, event: SignalEvent) {
         let over = events.len().saturating_sub(MAX_EVENTS);
         events.drain(..over);
     }
-    // The receiver drops a session only when the event's IdP session id matches.
-    // A session-revoked that names a different id leaves this demo's one login in place.
+    // The receiver ends a session when the event names its provider session,
+    // else every session of the person (or address) the event is about. A
+    // session-revoked that names a provider session this demo did not see
+    // (iya-sts's `sid` need not be the session it revokes) still ends the
+    // sessions of THAT person here, and nobody else's.
     if event_type != Event::get("sessionRevoked") || !event.sessions.is_empty() {
         return;
     }
-    let ids: Vec<String> = {
-        let sessions = app.sessions.lock().unwrap();
-        if sessions.len() != 1 {
-            return;
+    let ids = sessions_of_subject(app, &event.subject);
+    for id in &ids {
+        app.sessions.lock().unwrap().remove(id);
+    }
+    let rp = app.rp.lock().unwrap().clone();
+    if let Some(rp) = rp {
+        for id in &ids {
+            rp.remove_session(id);
         }
-        sessions.keys().cloned().collect()
-    };
-    app.sessions.lock().unwrap().remove(&ids[0]);
-    if let Some(rp) = app.rp.lock().unwrap().as_ref() {
-        rp.remove_session(&ids[0]);
     }
-    if let Some(receiver) = app.receiver.lock().unwrap().as_ref() {
-        receiver.untrack(&ids[0]);
+    let receiver = app.receiver.lock().unwrap().clone();
+    if let Some(receiver) = receiver {
+        for id in &ids {
+            receiver.untrack(id);
+        }
     }
+}
+
+/// The demo's sessions whose person (the ID token's `sub`) or email is the
+/// event subject's. A subject naming neither matches no session.
+pub(crate) fn sessions_of_subject(app: &Arc<App>, subject: &HashMap<String, String>) -> Vec<String> {
+    let person = subject.get("person").filter(|v| !v.is_empty());
+    let email = subject.get("email").filter(|v| !v.is_empty()).map(|v| v.to_ascii_lowercase());
+    if person.is_none() && email.is_none() {
+        return Vec::new();
+    }
+    app.sessions
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, session)| person.is_some_and(|p| *p == session.login.subject) || email.as_ref().is_some_and(|e| !session.login.email.is_empty() && *e == session.login.email.to_ascii_lowercase()))
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 
 fn session_of(app: &Arc<App>, request: &Request) -> Option<Session> {
