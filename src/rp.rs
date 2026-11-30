@@ -75,7 +75,7 @@ fn form_body(fields: &HashMap<String, String>, order: &[String]) -> String {
 
 fn uuid4() -> String {
     let mut buf = [0u8; 16];
-    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut buf);
+    rand::Rng::fill_bytes(&mut rand::rng(), &mut buf);
     buf[6] = (buf[6] & 0x0f) | 0x40;
     buf[8] = (buf[8] & 0x3f) | 0x80;
     format!("{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",

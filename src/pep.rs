@@ -65,8 +65,8 @@ pub(crate) fn build(config: &JsonMap, metadata: &JsonMap, key: Option<&PrivateKe
         use rsa::traits::PublicKeyParts;
         let jwk = serde_json::json!({
             "kty": "RSA",
-            "n": crate::b64::b64url_encode(&private.n().to_bytes_be()),
-            "e": crate::b64::b64url_encode(&private.e().to_bytes_be()),
+            "n": crate::b64::b64url_encode(&private.n().to_be_bytes_trimmed_vartime()),
+            "e": crate::b64::b64url_encode(&private.e().to_be_bytes_trimmed_vartime()),
         });
         if iya_pep::jwk_thumbprint(&jwk).as_deref() == Some(pep_key.as_str()) {
             return Err(OidcError::new("config", "pep.assertionKey is the private_key_jwt key; the PEP needs a key of its own"));

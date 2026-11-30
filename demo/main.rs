@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use oidc_caep_risc::{is_loopback, resolve_config, Event, Login, ReceiverOptions, RelyingParty, SignalEvent, SignalsReceiver, Transaction};
 use serde_json::{json, Value};
-use hmac::Mac;
+use hmac::{KeyInit, Mac};
 use sha2::Sha256;
 use tiny_http::{Header, Method, Request, Response, StatusCode};
 
@@ -434,7 +434,7 @@ fn main() {
     }
     let secret = std::env::var("SESSION_SECRET").map(|s| s.into_bytes()).unwrap_or_else(|_| {
         let mut buf = vec![0u8; 32];
-        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut buf);
+        rand::Rng::fill_bytes(&mut rand::rng(), &mut buf);
         buf
     });
     let mut secure = true;
@@ -833,7 +833,7 @@ fn callback(app: &Arc<App>, request: Request, url: &str) {
         ..Transaction::default()
     };
     let mut buf = vec![0u8; 32];
-    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut buf);
+    rand::Rng::fill_bytes(&mut rand::rng(), &mut buf);
     let sid = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, &buf);
     // The tokens go in the relying party's session cache under the same id as the cookie.
     match rp.complete_session(&query, &txn, &sid) {

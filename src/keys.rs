@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Iya CyberSecurity Solutions, LLC
 // SPDX-License-Identifier: MIT
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use rsa::pkcs1::DecodeRsaPrivateKey;
 use rsa::pkcs8::DecodePrivateKey;
 use p256::ecdsa::signature::Verifier as _;
 use rsa::signature::{RandomizedSigner, SignatureEncoding, Verifier};
-use rsa::{BigUint, RsaPrivateKey, RsaPublicKey};
+use rsa::{RsaPrivateKey, RsaPublicKey};
 use sha2::{Sha256, Sha384, Sha512};
 
 use crate::b64::b64url_decode;
@@ -78,7 +78,7 @@ pub fn load_private_key(pem_text: &str, alg: &str) -> Result<PrivateKey, OidcErr
 
 pub fn sign_jws(key: &PrivateKey, alg: &str, input: &[u8]) -> Result<Vec<u8>, OidcError> {
     let PrivateKey::Rsa(private) = key;
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let bytes = if alg.starts_with("RS") {
         match hash_name(alg) {
             "sha384" => rsa::pkcs1v15::SigningKey::<Sha384>::new(private.clone()).sign_with_rng(&mut rng, input).to_vec(),
@@ -170,11 +170,11 @@ pub fn public_key_from_jwk(jwk: &JsonMap) -> Result<PublicKey, OidcError> {
             let e_raw = jwk.get("e").and_then(|v| v.as_str()).ok_or_else(|| OidcError::new("signature", "missing modulus"))?;
             let nb = b64url_decode(n_raw, "n")?;
             let eb = b64url_decode(e_raw, "e")?;
-            let e = BigUint::from_bytes_be(&eb);
-            if e.bits() > 31 || e == BigUint::from(0u32) {
+            let e = rsa::BoxedUint::from_be_slice_vartime(&eb);
+            if e.bits() > 31 || e.bits() == 0 {
                 return Err(OidcError::new("signature", "bad exponent"));
             }
-            let key = RsaPublicKey::new(BigUint::from_bytes_be(&nb), e).map_err(|err| unreadable(err.to_string()))?;
+            let key = RsaPublicKey::new(rsa::BoxedUint::from_be_slice_vartime(&nb), e).map_err(|err| unreadable(err.to_string()))?;
             Ok(PublicKey::Rsa(key))
         }
         "EC" => match map_str(jwk, "crv").as_str() {

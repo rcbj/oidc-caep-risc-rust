@@ -107,7 +107,7 @@ fn sign(payload: &Value, rotated: bool) -> String {
     let (key, kid) = if rotated { (second_key().clone(), "op2") } else { (keys().provider.clone(), "op") };
     let header = json!({"alg": "RS256", "kid": kid, "typ": "JWT"});
     let signing = format!("{}.{}", b64url_encode(&serde_json::to_vec(&header).unwrap()), b64url_encode(&serde_json::to_vec(payload).unwrap()));
-    let sig = SigningKey::<Sha256>::new(key).sign_with_rng(&mut rand::thread_rng(), signing.as_bytes()).to_vec();
+    let sig = SigningKey::<Sha256>::new(key).sign_with_rng(&mut rand::rng(), signing.as_bytes()).to_vec();
     format!("{signing}.{}", URL_SAFE_NO_PAD.encode(sig))
 }
 
@@ -153,7 +153,7 @@ fn op_handle(op: &Provider, req: &Req) -> (u16, Vec<(String, String)>, Vec<u8>) 
             let mut list = vec![keys().provider_jwk.clone()];
             if *op.rotated.lock().unwrap() {
                 let k = second_key();
-                list.push(json!({"kty": "RSA", "n": b64url_encode(&k.n().to_bytes_be()), "e": b64url_encode(&k.e().to_bytes_be()), "kid": "op2", "alg": "RS256", "use": "sig"}));
+                list.push(json!({"kty": "RSA", "n": b64url_encode(&k.n().to_be_bytes_trimmed_vartime()), "e": b64url_encode(&k.e().to_be_bytes_trimmed_vartime()), "kid": "op2", "alg": "RS256", "use": "sig"}));
             }
             json_res(200, json!({"keys": list}))
         }
