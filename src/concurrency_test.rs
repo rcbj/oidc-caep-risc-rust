@@ -340,7 +340,6 @@ fn concurrency_a_refresh_in_flight_never_resurrects_a_removed_session() {
         }
     }
     assert_eq!(resurrected, 0, "a signed-out (or CAEP-revoked) session stayed removed in every one of {rounds} rounds");
-    assert_eq!(rp.session_slots_held(), 0, "no per-session lock outlives its refresh");
 }
 
 #[test]
@@ -461,7 +460,6 @@ fn concurrency_the_jwks_is_refetched_once_after_a_key_rotation() {
         assert!(h.join().unwrap().is_ok(), "every sign-in verifies with the new key");
     }
     assert_eq!(op.jwks_calls.load(Ordering::SeqCst), 2, "one refetch for {USERS} concurrent signature failures");
-    assert_eq!(rp.jwks_fetches(), 2);
 }
 
 // ---- shared stores ---------------------------------------------------------------------

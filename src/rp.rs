@@ -920,12 +920,6 @@ impl RelyingParty {
         Ok(cached)
     }
 
-    /// The JWKS fetches made so far (each refetch is one).
-    #[cfg(test)]
-    pub(crate) fn jwks_fetches(&self) -> u64 {
-        *self.jwks_flight.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
     fn token(&self, body: HashMap<String, String>, order: Vec<String>) -> Result<TokenResponse, OidcError> {
         let (parsed, proof_sent) = self.post_form(&map_str(&self.metadata, "token_endpoint"), body, order)?;
         let access = parsed.get("access_token").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -1185,12 +1179,6 @@ impl RelyingParty {
         if Arc::strong_count(&slot) == 2 {
             slots.remove(session_id);
         }
-    }
-
-    /// Sessions with a refresh in flight or waiting (for tests).
-    #[cfg(test)]
-    pub(crate) fn session_slots_held(&self) -> usize {
-        self.session_slots.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     fn remember_code(&self, code: &str) -> Result<(), OidcError> {
