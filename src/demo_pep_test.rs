@@ -307,7 +307,7 @@ fn the_demo_follows_every_sign_in_at_the_transmitter() {
     let subject = |person: &str| json!({"format": "iss_sub", "iss": tx.url, "sub": person});
     // People only: the demo's local PEP wants events, so the receiver also
     // names the application at start (never removed).
-    let application = json!({"format": "opaque", "id": "oidc-caep-risc-demo"});
+    let application = json!({"format": "opaque", "id": "oidc-caep-risc-rust-demo"});
     let added = || calls().into_iter().filter(|(kind, body)| kind == "add" && body["subject"]["format"] == "iss_sub").map(|(_, body)| body["subject"].clone()).collect::<Vec<_>>();
     let removed = || calls().into_iter().filter(|(kind, _)| kind == "remove").map(|(_, body)| body["subject"].clone()).collect::<Vec<_>>();
 

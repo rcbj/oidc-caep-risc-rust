@@ -123,7 +123,7 @@ Every credential the library, the demo and the install script use, who makes it,
 
 ### The application's own credentials
 
-The relying party is the confidential OAuth client `oidc-caep-risc-demo` (`clientId`, or `client_id`, in `demo/oidc.json`). These credentials are the application's, used for signing people in and for its Shared Signals stream.
+The relying party is the confidential OAuth client `oidc-caep-risc-rust-demo` (`clientId`, or `client_id`, in `demo/oidc.json`). These credentials are the application's, used for signing people in and for its Shared Signals stream.
 
 | Credential | Type / algorithm | Made or issued by | Where it lives | Used for | How iya-sts learns of it | Rotation |
 |---|---|---|---|---|---|---|

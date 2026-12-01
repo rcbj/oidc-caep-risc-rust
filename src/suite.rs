@@ -23,7 +23,7 @@ use crate::idtoken::hash_claim;
 use crate::value::JsonMap;
 use crate::{resolve_config, subject_of, verify_compact_jws, AuthorizeOptions, Event, OidcError, ReceiverOptions, RelyingParty, SignalsReceiver, Transaction, DEFAULT_SCOPES};
 
-const CLIENT: &str = "oidc-caep-risc-demo";
+const CLIENT: &str = "oidc-caep-risc-rust-demo";
 const SECRET: &str = "test-secret";
 const SCOPES: &str = "openid profile email offline_access ssf.read ssf.manage";
 

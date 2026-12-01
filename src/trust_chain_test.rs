@@ -153,7 +153,7 @@ fn save_with_registrar(dir: &Path, port: u16) -> String {
     let config = dir.join("oidc.json");
     let doc = json!({
         "metadataUrl": format!("https://127.0.0.1:{port}/.well-known/openid-configuration"),
-        "client_id": "oidc-caep-risc-demo",
+        "client_id": "oidc-caep-risc-rust-demo",
         "clientSecret": "file:generated/client-secret",
         "tlsCa": "generated/idp-ca.pem",
     });
@@ -174,7 +174,7 @@ fn save_with_registrar(dir: &Path, port: u16) -> String {
 /// tlsCa as the demo's configuration names it, read by the library.
 fn tls_ca_of(dir: &Path, port: u16) -> String {
     let doc = json!({
-        "clientId": "oidc-caep-risc-demo",
+        "clientId": "oidc-caep-risc-rust-demo",
         "clientSecret": "test-secret",
         "redirectUri": "http://localhost:3000/callback",
         "metadataUrl": format!("https://127.0.0.1:{port}/.well-known/openid-configuration"),
