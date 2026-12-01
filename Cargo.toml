@@ -30,7 +30,7 @@ tokio = { version = "1", features = ["rt"], optional = true }
 ureq = { version = "2.12", default-features = false, features = ["tls", "native-tls"] }
 url = "2"
 # The embedded iya-sts PEP (the `pep` feature; iya-sts#1206).
-iya-pep = { git = "https://github.com/rcbj/iya-pep-rust", rev = "d64364630e123651e2c3d9a5b6557ae4edcba8bc", optional = true }
+iya-pep = { git = "https://github.com/rcbj/iya-pep-rust", rev = "ebb1faaa73403a7a29630c63e1fe6255bf83a128", optional = true }
 
 [features]
 # The async API (`create_async`, `complete_session_async`, `start_async`, ...),
