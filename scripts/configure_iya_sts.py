@@ -30,7 +30,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from trust_chain import save_trust_chain, trust_path
 
 ROOT = Path(__file__).resolve().parents[1]
-APP_NAME = "oidc-caep-risc-rust demo"
+APP_NAME = "oidc-caep-risc demo"
 MAX_BYTES = 2 * 1024 * 1024
 TIMEOUT_S = 15
 
