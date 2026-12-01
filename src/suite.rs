@@ -215,6 +215,7 @@ pub(crate) fn write_res(stream: &mut TcpStream, status: u16, extra: &[(String, S
         201 => "Created",
         204 => "No Content",
         302 => "Found",
+        304 => "Not Modified",
         400 => "Bad Request",
         401 => "Unauthorized",
         404 => "Not Found",
@@ -785,6 +786,8 @@ pub(crate) struct Transmitter {
     pub(crate) subject_status: Mutex<u16>,
     /// Every Add/Remove Subject call, in order: "add" or "remove", and its body.
     pub(crate) subject_calls: Mutex<Vec<(String, Value)>>,
+    /// When set, `POST /ssf/verify` queues one verification SET for the next poll.
+    pub(crate) enqueue_verification: Mutex<bool>,
 }
 
 /// A DPoP proof read and verified the way a server would (RFC 9449 section 4.3).
@@ -854,6 +857,7 @@ pub(crate) fn start_transmitter() -> &'static Transmitter {
         subject_endpoints: Mutex::new(false),
         subject_status: Mutex::new(0),
         subject_calls: Mutex::new(Vec::new()),
+        enqueue_verification: Mutex::new(false),
     }));
     thread::spawn(move || {
         for stream in listener.incoming() {
@@ -963,8 +967,13 @@ fn handle_tx(tx: &Transmitter, req: &Req) -> (u16, Vec<(String, String)>, Vec<u8
     }
     if req.path == "/ssf/verify" {
         let doc: Value = serde_json::from_str(&req.body).unwrap_or(json!({}));
-        *tx.verify_state.lock().unwrap() = doc.get("state").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let state = doc.get("state").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        *tx.verify_state.lock().unwrap() = state.clone();
         *tx.verify_status.lock().unwrap() = 204;
+        if *tx.enqueue_verification.lock().unwrap() {
+            let extra = if state.is_empty() { json!({}) } else { json!({"state": state}) };
+            deliver(tx, &Event::get("verification"), json!({}), extra, None);
+        }
         return (204, vec![], Vec::new());
     }
     if req.path.starts_with("/ssf/poll/") {

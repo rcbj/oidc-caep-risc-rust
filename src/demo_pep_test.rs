@@ -436,3 +436,96 @@ fn concurrency_the_demo_answers_a_burst_on_a_bounded_pool() {
     }
     assert_eq!(demo::worker_count(), 32, "the default pool");
 }
+
+fn counts_of(body: &str) -> (i64, i64, i64) {
+    let cell = |label: &str| {
+        let needle = format!("<th>{label}</th><td>");
+        let at = body.find(&needle).unwrap_or_else(|| panic!("missing {needle} in {body}"));
+        let rest = &body[at + needle.len()..];
+        let end = rest.find("</td>").unwrap_or_else(|| panic!("missing </td> after {label}"));
+        rest[..end].trim().parse().unwrap_or_else(|_| panic!("not a count: {}", &rest[..end]))
+    };
+    (cell("Decisions"), cell("Allowed"), cell("Denied"))
+}
+
+fn assert_counts(demo: &Demo, cookie: &str, decisions: i64, allowed: i64, denied: i64) {
+    let page = call(demo, "GET", "/?tab=pep", cookie);
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert_eq!(counts_of(&page.body), (decisions, allowed, denied), "policy tab Decisions/Allowed/Denied: {}", page.body);
+    let status: Value = serde_json::from_str(&call(demo, "GET", "/pep-status", cookie).body).unwrap_or(Value::Null);
+    let d = &status["decisions"];
+    assert_eq!(
+        (d["total"].as_i64(), d["allowed"].as_i64(), d["denied"].as_i64()),
+        (Some(decisions), Some(allowed), Some(denied)),
+        "pep-status decisions.total/allowed/denied (denied is the refused count): {status}"
+    );
+}
+
+/// The browser walk: signed out, the allowed user (tabs, one verification
+/// log row, then 3/2/1), then the denied user (attribute refused, order
+/// read still permitted, 6/3/3).
+#[test]
+fn demo_flow_matches_the_policy() {
+    let tx = crate::suite::start_transmitter();
+    *tx.enqueue_verification.lock().unwrap() = true;
+    let demo = start_demo_with("flow", json!({"ssf": {"transmitter": tx.url, "pollIntervalMs": 50}}));
+    *demo.pdp.strict.lock().unwrap() = true;
+
+    for path in ["/attribute-protected", "/orders/42"] {
+        let page = call(&demo, "GET", path, "");
+        assert_eq!(page.status, 401, "{path}: {}", page.body);
+        assert!(page.body.contains("<h1>Sign in first</h1>"), "{path}: {}", page.body);
+    }
+
+    let allowed = sign_in(&demo, ALLOWED, Some(ACR));
+    wait_for_policy(&demo, &allowed);
+    let home = call(&demo, "GET", "/", &allowed);
+    assert_eq!(home.status, 200, "{}", home.body);
+    for part in ["role=\"tablist\"", ">Identity<", "CAEP &amp; RISC events", ">Policy enforcement<"] {
+        assert!(home.body.contains(part), "missing {part} in {}", home.body);
+    }
+
+    let events = call(&demo, "GET", "/?tab=events", &allowed);
+    assert_eq!(events.status, 200, "{}", events.body);
+    assert!(events.body.contains("Ask for a verification event"), "{}", events.body);
+    assert!(!events.body.contains("class=\"log-item\""), "a log row before verify: {}", events.body);
+    assert_counts(&demo, &allowed, 0, 0, 0);
+
+    let asked = call(&demo, "POST", "/signals/verify", &allowed);
+    assert_eq!(asked.status, 303, "{}", asked.body);
+    assert!(asked.header("location").contains("verify=sent"), "{}", asked.header("location"));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut reported = call(&demo, "GET", "/?tab=events", &allowed);
+    while Instant::now() < deadline && reported.body.matches("class=\"log-item\"").count() != 1 {
+        thread::sleep(Duration::from_millis(50));
+        reported = call(&demo, "GET", "/?tab=events", &allowed);
+    }
+    assert_eq!(reported.status, 200, "{}", reported.body);
+    assert_eq!(reported.body.matches("class=\"log-item\"").count(), 1, "one verification log row (class log-item): {}", reported.body);
+    assert!(reported.body.contains("<strong>verification</strong>"), "the row names the verification event: {}", reported.body);
+
+    let attribute = call(&demo, "GET", "/attribute-protected", &allowed);
+    assert_eq!(attribute.status, 200, "{}", attribute.body);
+    assert!(attribute.body.contains("abc123"), "{}", attribute.body);
+    let order = call(&demo, "GET", "/orders/42", &allowed);
+    assert_eq!(order.status, 200, "{}", order.body);
+    assert!(order.body.contains("Order 42") && order.body.contains("The PEP permitted <code>read</code>"), "{}", order.body);
+    let write = call(&demo, "POST", "/orders/42", &allowed);
+    assert_eq!(write.status, 403, "{}", write.body);
+    assert!(write.body.contains("<h1>Not allowed</h1>"), "{}", write.body);
+    assert_counts(&demo, &allowed, 3, 2, 1);
+
+    let denied = sign_in(&demo, DENIED, Some(ACR));
+    let denied_home = call(&demo, "GET", "/", &denied);
+    assert_eq!(denied_home.status, 200, "{}", denied_home.body);
+    assert!(denied_home.body.contains(">Policy enforcement<"), "{}", denied_home.body);
+    assert_counts(&demo, &denied, 3, 2, 1);
+
+    let denied_attribute = call(&demo, "GET", "/attribute-protected", &denied);
+    assert_eq!(denied_attribute.status, 403, "{}", denied_attribute.body);
+    let denied_order = call(&demo, "GET", "/orders/42", &denied);
+    assert_eq!(denied_order.status, 200, "{}", denied_order.body);
+    let denied_write = call(&demo, "POST", "/orders/42", &denied);
+    assert_eq!(denied_write.status, 403, "{}", denied_write.body);
+    assert_counts(&demo, &denied, 6, 3, 3);
+}

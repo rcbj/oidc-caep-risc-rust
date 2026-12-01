@@ -211,12 +211,16 @@ fn policy_rows(table: &Value, app: &str) -> Vec<Value> {
 pub(crate) struct Pdp {
     pub(crate) url: String,
     pub(crate) pip_queries: Mutex<usize>,
+    /// Token is DPoP; every other call needs `Authorization: DPoP` and a DPoP
+    /// header. Policies and the catalogue answer with an ETag (304 when it matches).
+    /// The PIP returns attr1 abc123 only when the body contains `>oidc-demo-user<`.
+    pub(crate) strict: Mutex<bool>,
 }
 
 pub(crate) fn start_pdp(table: &'static Value) -> &'static Pdp {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let pdp: &'static Pdp = Box::leak(Box::new(Pdp { url: format!("http://127.0.0.1:{port}"), pip_queries: Mutex::new(0) }));
+    let pdp: &'static Pdp = Box::leak(Box::new(Pdp { url: format!("http://127.0.0.1:{port}"), pip_queries: Mutex::new(0), strict: Mutex::new(false) }));
     thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
@@ -230,11 +234,29 @@ pub(crate) fn start_pdp(table: &'static Value) -> &'static Pdp {
     pdp
 }
 
+fn dpop_presented(req: &Req) -> bool {
+    req.headers.get("authorization").is_some_and(|v| v.starts_with("DPoP ")) && req.headers.get("dpop").is_some_and(|v| !v.is_empty())
+}
+
+fn with_etag(status: u16, etag: &str, body: Vec<u8>, content_type: &str) -> (u16, Vec<(String, String)>, Vec<u8>) {
+    (status, vec![("Content-Type".into(), content_type.into()), ("ETag".into(), etag.into())], body)
+}
+
 fn answer(pdp: &Pdp, table: &Value, req: &Req) -> (u16, Vec<(String, String)>, Vec<u8>) {
+    let strict = *pdp.strict.lock().unwrap();
+    if strict && req.path != "/oauth2/token" && !dpop_presented(req) {
+        return json_res(401, json!({"error": "invalid_token"}));
+    }
     match req.path.as_str() {
         "/oauth2/token" => json_res(200, json!({"access_token": "pep-token", "token_type": "DPoP", "expires_in": 300})),
         "/xacml/pep/register" => json_res(201, json!({"registered": true})),
-        "/xacml/pep/heartbeat" => json_res(200, json!({"acknowledged": true, "current": true})),
+        "/xacml/pep/heartbeat" => {
+            if strict {
+                json_res(200, json!({"acknowledged": true, "syncToken": "p1", "current": true, "action": ""}))
+            } else {
+                json_res(200, json!({"acknowledged": true, "current": true}))
+            }
+        }
         "/admin-api/pep-audit" => json_res(200, json!({"acknowledged": 0})),
         "/xacml/pep/authzen-catalogue" => {
             // As iya-sts's catalogue pull: the applications that enforce
@@ -242,20 +264,58 @@ fn answer(pdp: &Pdp, table: &Value, req: &Req) -> (u16, Vec<(String, String)>, V
             let fga: Vec<Value> = table["applications"].as_object().map(|apps| {
                 apps.values().filter(|a| a["fga"] == json!(true)).map(|a| a["identifier"].clone()).collect()
             }).unwrap_or_default();
-            json_res(200, json!({"syncToken": "c1", "rows": table["catalogue"], "fgaApplications": fga, "settings": {"obligationsProfile": true}}))
+            let token = "c1";
+            let etag = format!("\"{token}\"");
+            if strict && req.headers.get("if-none-match").is_some_and(|v| v == &etag) {
+                return (304, vec![("ETag".into(), etag)], Vec::new());
+            }
+            let (status, headers, body) = json_res(200, json!({"syncToken": token, "rows": table["catalogue"], "fgaApplications": fga, "settings": {"obligationsProfile": true}}));
+            if strict { with_etag(status, &etag, body, "application/json") } else { (status, headers, body) }
         }
         "/xacml/pep/policies" => {
             // pep-az-<app>-local
             let name = req.query.get("pep").cloned().unwrap_or_default();
             let app = name.trim_start_matches("pep-az-").trim_end_matches("-local").to_string();
-            json_res(200, json!({"syncToken": format!("p-{app}"), "policies": policy_rows(table, &app), "withheld": [], "note": ""}))
+            let token = if strict { "p1".to_string() } else { format!("p-{app}") };
+            let etag = format!("\"{token}\"");
+            if strict && req.headers.get("if-none-match").is_some_and(|v| v == &etag) {
+                return (304, vec![("ETag".into(), etag)], Vec::new());
+            }
+            let (status, headers, body) = json_res(200, json!({"syncToken": token, "policies": policy_rows(table, &app), "withheld": [], "note": ""}));
+            if strict { with_etag(status, &etag, body, "application/json") } else { (status, headers, body) }
         }
         "/xacml/pip" => {
             *pdp.pip_queries.lock().unwrap() += 1;
-            (200, vec![("content-type".into(), "application/xml".into())], pip_answer(table, &req.body).into_bytes())
+            let xml = if strict { pip_marked(&req.body, ">oidc-demo-user<") } else { pip_answer(table, &req.body) };
+            (200, vec![("content-type".into(), "application/xml".into())], xml.into_bytes())
         }
         _ => json_res(404, json!({"error": "not_found"})),
     }
+}
+
+/// attr1 is abc123 only when `marker` (the allowed user's subject element)
+/// occurs in the PIP body. Every other subject, including one whose id merely
+/// shares a prefix, gets not-abc123.
+fn pip_marked(query: &str, marker: &str) -> String {
+    let value = if query.contains(marker) { "abc123" } else { "not-abc123" };
+    let mut by_category: BTreeMap<String, String> = BTreeMap::new();
+    for piece in query.split("<AttributeDesignator").skip(1) {
+        let tag = &piece[..piece.find("/>").unwrap_or(piece.len())];
+        let (Some(category), Some(id), Some(data_type)) = (attribute_in(tag, "Category"), attribute_in(tag, "AttributeId"), attribute_in(tag, "DataType")) else { continue };
+        if !id.contains("attr1") {
+            continue;
+        }
+        by_category.entry(category).or_default().push_str(&format!(
+            "<Attribute AttributeId=\"{id}\" IncludeInResult=\"false\"><AttributeValue DataType=\"{data_type}\">{value}</AttributeValue></Attribute>"
+        ));
+    }
+    let xacml = "urn:oasis:names:tc:xacml:3.0:core:schema:wd-17";
+    let mut out = String::from("<PIPResponse xmlns=\"urn:sts:xacml:pip:1.0\">");
+    for (category, attributes) in by_category {
+        out.push_str(&format!("<Attributes xmlns=\"{xacml}\" Category=\"{category}\">{attributes}</Attributes>"));
+    }
+    out.push_str("</PIPResponse>");
+    out
 }
 
 pub(crate) fn key_file(tag: &str, seed: u8) -> String {

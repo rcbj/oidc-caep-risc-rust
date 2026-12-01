@@ -698,7 +698,7 @@ fn home(app: &Arc<App>, request: Request) {
         };
         let events = app.events.lock().unwrap().clone();
         let last_id = events.last().map(|e| e.id).unwrap_or(0);
-        // The Session and Policy enforcement tabs' panes are collapsible; one
+        // The Identity and Policy enforcement tabs' panes are collapsible; one
         // toggle opens or closes every pane on the tab (panes.js shows it).
         let toggle = "<p class=\"pane-tools\"><button type=\"button\" class=\"secondary small\" id=\"panes-toggle\" hidden>Collapse all</button></p>";
         let content = match tab.as_str() {
@@ -721,7 +721,7 @@ fn home(app: &Arc<App>, request: Request) {
         let body = format!(
             "<h1>Signed in as {}</h1><nav class=\"page-tabs\" role=\"tablist\" aria-label=\"Sections\">{}{}{}</nav><p id=\"signal-banner\" class=\"problem\" hidden></p><p id=\"signal-toast\" class=\"notice\" hidden></p><div role=\"tabpanel\" id=\"panel\" data-base=\"\" data-tab=\"{}\" data-last-id=\"{last_id}\">{content}</div><script src=\"/app.js\" defer></script><script src=\"/panes.js\" defer></script>",
             esc(&who),
-            tab_link("session", "/", "Session"),
+            tab_link("session", "/", "Identity"),
             tab_link("events", "/?tab=events", &format!("CAEP &amp; RISC events <span class=\"count\" id=\"signal-count\">{count}</span>")),
             tab_link("pep", "/?tab=pep", "Policy enforcement"),
             esc(&tab)
@@ -1638,6 +1638,7 @@ mod tests {
         assert!(include_str!("public/pep.js").contains("panes-redrawn"), "pep.js tells the toggle when it redrew");
         let src = include_str!("main.rs");
         assert!(src.contains("id=\\\"panes-toggle\\\" hidden>Collapse all"), "hidden until the script shows it");
+        assert!(src.contains("tab_link(\"session\", \"/\", \"Identity\")"), "the first tab's visible label is Identity");
     }
 
     #[test]
