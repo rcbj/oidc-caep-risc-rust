@@ -7,7 +7,7 @@
   ],
   "applications": {
     "demo": {
-      "identifier": "oidc-caep-risc-demo",
+      "identifier": "oidc-caep-risc-rust-demo",
       "fga": true
     }
   },
@@ -20,7 +20,7 @@
   ],
   "policies": [
     {
-      "name": "oidc-caep-risc-demo-fga",
+      "name": "oidc-caep-risc-rust-demo-fga",
       "app": "demo",
       "root": true,
       "owned": true,

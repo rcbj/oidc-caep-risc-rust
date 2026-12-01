@@ -128,16 +128,16 @@ fn a_pep_section_builds_a_started_pep_with_the_librarys_defaults() {
     let rp = RelyingParty::create(provider_config(op, json!({"pep": section}))).unwrap();
     let pep = rp.pep().expect("a PEP");
     assert_eq!(pep.config().pdp_url, crate::value::map_str(rp.metadata(), "issuer"), "pdpUrl defaults to the issuer");
-    assert_eq!(pep.config().application, "oidc-caep-risc-demo", "application defaults to clientId");
+    assert_eq!(pep.config().application, "oidc-caep-risc-rust-demo", "application defaults to clientId");
     assert!(pep.config().signals, "signals follow the library's, on by default");
     assert!(pep.status().running);
 
     let rp = RelyingParty::create(provider_config(op, json!({"pep": pep_section(pdp, "started", json!({}))}))).unwrap();
-    assert_eq!(rp.pep().unwrap().config().application, "oidc-caep-risc-demo");
+    assert_eq!(rp.pep().unwrap().config().application, "oidc-caep-risc-rust-demo");
     let register = pdp.bodies("/xacml/pep/register");
     assert!(!register.is_empty(), "registered at create");
     assert_eq!(register[0]["kind"], "embedded");
-    assert_eq!(register[0]["application"], "oidc-caep-risc-demo");
+    assert_eq!(register[0]["application"], "oidc-caep-risc-rust-demo");
     assert!(rp.pep().unwrap().status().registered);
 
     let off = RelyingParty::create(provider_config(op, json!({"signals": false, "pep": pep_section(pdp, "nosignals", json!({}))}))).unwrap();
@@ -245,7 +245,7 @@ fn decide_asks_the_service_with_the_declared_claims_only() {
     let body = &pdp.bodies("/access/v1/evaluation")[0];
     assert_eq!(body["subject"]["id"], "alice");
     assert_eq!(body["subject"]["properties"], json!({"acr": "urn:example:mfa"}), "auth_time and sub are not in the catalogue");
-    assert_eq!(body["context"]["application"], "oidc-caep-risc-demo");
+    assert_eq!(body["context"]["application"], "oidc-caep-risc-rust-demo");
 
     // A session that does not exist (or was ended by session-revoked) has no
     // subject, and nothing is asked.
@@ -283,13 +283,13 @@ fn the_receiver_asks_for_the_policy_event_and_hands_it_to_the_pep() {
 
     receiver.start().unwrap();
     // A SET signed by another key is refused and never reaches the PEP.
-    deliver(tx, POLICIES_CHANGED_EVENT, json!({"format": "opaque", "id": "oidc-caep-risc-demo"}), json!({"pep": "pep-demo", "changed": ["policies"]}), Some(&crate::suite::ssf_keys().other));
+    deliver(tx, POLICIES_CHANGED_EVENT, json!({"format": "opaque", "id": "oidc-caep-risc-rust-demo"}), json!({"pep": "pep-demo", "changed": ["policies"]}), Some(&crate::suite::ssf_keys().other));
     receiver.poll_once().unwrap();
     assert!(rp.decide(&login(), &access).is_permit());
     assert_eq!(pdp.count("/access/v1/evaluation"), 1, "an unverified event changes nothing");
 
     // A verified one is handed to the PEP, which clears its cache.
-    deliver(tx, POLICIES_CHANGED_EVENT, json!({"format": "opaque", "id": "oidc-caep-risc-demo"}), json!({"pep": "pep-demo", "changed": ["policies"], "sync_token": "p2"}), None);
+    deliver(tx, POLICIES_CHANGED_EVENT, json!({"format": "opaque", "id": "oidc-caep-risc-rust-demo"}), json!({"pep": "pep-demo", "changed": ["policies"], "sync_token": "p2"}), None);
     receiver.poll_once().unwrap();
     receiver.stop();
     assert!(rp.decide(&login(), &access).is_permit());
@@ -440,7 +440,7 @@ fn a_receiver_adding_subjects_names_the_application_its_pep_hears_about() {
     let local = Arc::new(crate::profile_test::rp_for(op, json!({"pep": pep_section(pdp, "subjects", json!({"mode": "local"}))})));
     let receiver = SignalsReceiver::new(&tx.url, Arc::new(|_, _| {}), ReceiverOptions { relying_party: Some(Arc::clone(&local)), poll_interval_ms: 60_000, ..ReceiverOptions::default() }).unwrap();
     receiver.start().unwrap();
-    let application = json!({"format": "opaque", "id": "oidc-caep-risc-demo"});
+    let application = json!({"format": "opaque", "id": "oidc-caep-risc-rust-demo"});
     let calls = tx.subject_calls.lock().unwrap().clone();
     assert_eq!(calls, vec![("add".to_string(), json!({"stream_id": "s1", "subject": application, "verified": true}))]);
     let mut session = crate::value::JsonMap::new();

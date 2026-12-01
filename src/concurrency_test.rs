@@ -34,7 +34,7 @@ use crate::suite::{deliver, form, json_res, keys, manual, query_of, read_req, ss
 use crate::value::JsonMap;
 use crate::{AuthorizeOptions, Login, MemorySessionStore, ReceiverOptions, RelyingParty, SessionStore, SignalsReceiver};
 
-const CLIENT: &str = "oidc-caep-risc-demo";
+const CLIENT: &str = "oidc-caep-risc-rust-demo";
 const SECRET: &str = "test-secret";
 const USERS: usize = 8;
 

@@ -29,7 +29,7 @@ use crate::{
     resolve_config, verify_compact_jws, AuthorizeOptions, Event, Login, MemorySessionStore, ReceiverOptions, RelyingParty, SessionStore, SignalsReceiver, Transaction,
 };
 
-const CLIENT: &str = "oidc-caep-risc-demo";
+const CLIENT: &str = "oidc-caep-risc-rust-demo";
 const SECRET: &str = "test-secret-that-is-long-enough-for-hmac-keys";
 
 fn now() -> i64 {
