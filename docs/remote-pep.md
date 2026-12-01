@@ -273,7 +273,7 @@ It writes the `pep` section (`name`, `mode`, `assertionKey`) into `demo/oidc.jso
 
 Run it again, for example with `--pep central` to switch modes: the account and the key are kept and the binding is set again. The application's policy is rewritten to the script's current version while its PolicyId is the script's own (`urn:example:pepdemo-orders`); a policy under any other PolicyId is left as it is, so your edits survive. `--dry-run` prints every call. The image copies `demo/oidc.json` in when it is built, so rebuild after the script writes the section (`docker compose up --build`); Compose mounts `demo/generated`, which holds the PEP's key.
 
-Its signed-in page has three tabs, **Session**, **CAEP & RISC events** and **Policy enforcement** (`/?tab=pep`), the last showing what the PEP reports, refreshed every two seconds:
+Its signed-in page has three tabs, **Identity**, **CAEP & RISC events** (**Ask for a verification event**), and **Policy enforcement** (`/?tab=pep`), the last showing what the PEP reports, refreshed every two seconds:
 
 - **Decisions:** how many, allowed, denied, unavailable, stopped by an obligation, and the mean and slowest time per decision (plus the Permit cache in `central` mode).
 - **Cached policy:** policies held, when the cached policy last changed, the last and the next scheduled pull, pulls (changed, failed), policy-change events, the catalogue claims sent, and the policy set's and catalogue's versions.
