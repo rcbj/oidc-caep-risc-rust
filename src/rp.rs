@@ -75,7 +75,7 @@ fn form_body(fields: &HashMap<String, String>, order: &[String]) -> String {
 
 fn uuid4() -> String {
     let mut buf = [0u8; 16];
-    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut buf);
+    rand::Rng::fill_bytes(&mut rand::rng(), &mut buf);
     buf[6] = (buf[6] & 0x0f) | 0x40;
     buf[8] = (buf[8] & 0x3f) | 0x80;
     format!("{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
@@ -359,6 +359,13 @@ pub struct Access {
     pub scope: String,
 }
 
+/// A session's refresh lock and its generation (see `RelyingParty::session_slots`).
+#[derive(Default)]
+struct SessionSlot {
+    refresh: Mutex<()>,
+    generation: Mutex<u64>,
+}
+
 struct TokenResponse {
     access_token: String,
     token_type: String,
@@ -376,11 +383,25 @@ pub struct RelyingParty {
     algs: Vec<String>,
     dpop: Option<Dpop>,
     require_typ_at_hash: bool,
-    jwks: Mutex<Option<Vec<JsonMap>>>,
+    /// The provider's keys and the generation they were fetched in (a
+    /// refetch after a signature failure is single-flight: a caller that
+    /// waited while another refetched uses that answer).
+    jwks: Mutex<Option<(u64, Vec<JsonMap>)>>,
+    jwks_flight: Mutex<u64>,
     used_codes: Mutex<HashMap<String, f64>>,
     cc: Mutex<Option<(String, Access, f64)>>,
+    /// Held while one client-credentials token is fetched, so concurrent
+    /// callers wait for it rather than each asking the token endpoint.
+    cc_flight: Mutex<()>,
     sessions: RwLock<Arc<dyn SessionStore>>,
-    refreshing: Mutex<()>,
+    /// One slot per session with a refresh in flight (or waiting): its own
+    /// refresh lock, so one person's refresh never waits on another's, and a
+    /// generation that `remove_session` (and every write of a new sign-in
+    /// under the id) bumps, so a refresh that finishes after the session
+    /// ended writes nothing back. Removed once nobody holds it.
+    session_slots: Mutex<HashMap<String, Arc<SessionSlot>>>,
+    #[cfg(feature = "pep")]
+    pep: Option<Arc<crate::pep::Pep>>,
 }
 
 impl RelyingParty {
@@ -476,6 +497,19 @@ impl RelyingParty {
             return Err(OidcError::new("discovery", "the provider requires pushed authorization requests and has no pushed authorization endpoint"));
         }
         let dpop = Self::dpop_key(&config, &metadata)?;
+        #[cfg(feature = "pep")]
+        let pep = crate::pep::build(&config, &metadata, key.as_ref(), dpop.as_ref())?;
+        #[cfg(not(feature = "pep"))]
+        if config.get("pep").is_some_and(|v| !v.is_null()) {
+            return Err(OidcError::new("config", "pep is configured, and this build has no embedded PEP (the oidc-caep-risc `pep` feature)"));
+        }
+        // Registration and (in local mode) the first pull, then the PEP's own
+        // thread. An unreachable service is retried there, and decisions are
+        // Unavailable until then.
+        #[cfg(feature = "pep")]
+        if let Some(pep) = &pep {
+            pep.start().map_err(|e| OidcError::new("config", e.message))?;
+        }
         let require_typ_at_hash = !matches!(config.get("requireIdTokenTypAndAtHash"), Some(Value::Bool(false)));
         let sessions: Arc<dyn SessionStore> = Arc::new(MemorySessionStore::new(
             config.get("sessionMaxEntries").and_then(|v| v.as_u64()).map_or(DEFAULT_SESSION_MAX_ENTRIES, |n| n as usize),
@@ -489,10 +523,14 @@ impl RelyingParty {
             dpop,
             require_typ_at_hash,
             jwks: Mutex::new(None),
+            jwks_flight: Mutex::new(0),
             used_codes: Mutex::new(HashMap::new()),
             cc: Mutex::new(None),
+            cc_flight: Mutex::new(()),
             sessions: RwLock::new(sessions),
-            refreshing: Mutex::new(()),
+            session_slots: Mutex::new(HashMap::new()),
+            #[cfg(feature = "pep")]
+            pep,
         })
     }
 
@@ -517,6 +555,38 @@ impl RelyingParty {
             return Ok(None);
         }
         Ok(Some(named.unwrap_or_else(Dpop::generate)))
+    }
+
+    /// The embedded PEP, when the configuration has a `pep` section.
+    #[cfg(feature = "pep")]
+    pub fn pep(&self) -> Option<&Arc<crate::pep::Pep>> {
+        self.pep.as_ref()
+    }
+
+    /// Decides one access for a sign-in with the embedded PEP. With no `pep`
+    /// section the answer is `Unavailable`: nothing here permits by default.
+    ///
+    /// Blocking: in `central` mode (and while a `local` PEP has no policy yet)
+    /// this is an HTTP call to the service on the caller's thread, bounded by
+    /// the PEP's timeout. Safe to call from many request threads at once; on
+    /// a tokio runtime use `decide_async` (features `tokio` and `pep`).
+    #[cfg(feature = "pep")]
+    pub fn decide(&self, login: &Login, access: &crate::pep::Access) -> crate::pep::Decision {
+        match &self.pep {
+            Some(pep) => pep.decide(&crate::pep::subject_of(login), access),
+            None => crate::pep::Decision::Unavailable { why: "no pep section is configured".into() },
+        }
+    }
+
+    /// `decide` for the sign-in kept under `session_id`. A session that ended
+    /// (signed out, expired, or ended by a CAEP `session-revoked`) has no
+    /// subject, and is denied without asking.
+    #[cfg(feature = "pep")]
+    pub fn decide_session(&self, session_id: &str, access: &crate::pep::Access) -> crate::pep::Decision {
+        match self.session(session_id) {
+            Some(login) => self.decide(&login, access),
+            None => crate::pep::Decision::Deny { why: "no signed-in session".into() },
+        }
     }
 
     /// True when this relying party sends DPoP proofs.
@@ -708,12 +778,20 @@ impl RelyingParty {
 
     pub fn client_credentials(&self, scope: &str) -> Result<Access, OidcError> {
         let scope = if scope.is_empty() { "ssf.manage" } else { scope };
-        let now = now_sec();
-        if let Some((saved, token, until)) = self.cc.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            if saved == scope && *until > now {
-                return Ok(token.clone());
-            }
+        let cached = || {
+            let now = now_sec();
+            self.cc.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(saved, _, until)| saved == scope && *until > now).map(|(_, token, _)| token.clone())
+        };
+        if let Some(token) = cached() {
+            return Ok(token);
         }
+        // Single-flight: one caller asks the token endpoint, and the others
+        // wait here and take its token from the cache.
+        let _flight = self.cc_flight.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(token) = cached() {
+            return Ok(token);
+        }
+        let now = now_sec();
         let mut body = HashMap::new();
         body.insert("grant_type".into(), "client_credentials".into());
         body.insert("scope".into(), scope.to_string());
@@ -796,15 +874,16 @@ impl RelyingParty {
         if extra.client_secret.is_empty() {
             extra.client_secret = map_str(&self.config, "clientSecret");
         }
-        if let Ok(keys) = self.keys(false) {
+        let mut seen = 0;
+        if let Ok((generation, keys)) = self.keys() {
+            seen = generation;
             extra.jwks = keys;
         }
         match validate_id_token(token, &extra) {
             Ok(claims) => Ok(claims),
             Err(err) if err.code == "signature" => {
-                *self.jwks.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                match self.keys(true) {
-                    Ok(keys) => {
+                match self.refetch_keys(seen) {
+                    Ok((_, keys)) => {
                         extra.jwks = keys;
                         validate_id_token(token, &extra)
                     }
@@ -815,15 +894,30 @@ impl RelyingParty {
         }
     }
 
-    fn keys(&self, force: bool) -> Result<Vec<JsonMap>, OidcError> {
-        if !force {
-            if let Some(keys) = self.jwks.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-                return Ok(keys);
+    /// The cached keys and their generation, fetched (single-flight) when
+    /// there are none.
+    fn keys(&self) -> Result<(u64, Vec<JsonMap>), OidcError> {
+        if let Some(cached) = self.jwks.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return Ok(cached);
+        }
+        self.refetch_keys(0)
+    }
+
+    /// Fetches the keys again, unless another caller fetched a newer
+    /// generation than `seen` while this one waited for the flight: then
+    /// that answer is used, and the provider is asked once for all of them.
+    fn refetch_keys(&self, seen: u64) -> Result<(u64, Vec<JsonMap>), OidcError> {
+        let mut generation = self.jwks_flight.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cached) = self.jwks.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            if cached.0 > seen {
+                return Ok(cached);
             }
         }
         let fetched = crate::idtoken::fetch_jwks(&map_str(&self.metadata, "jwks_uri"), self.tls_ca())?;
-        *self.jwks.lock().unwrap_or_else(|e| e.into_inner()) = Some(fetched.clone());
-        Ok(fetched)
+        *generation += 1;
+        let cached = (*generation, fetched);
+        *self.jwks.lock().unwrap_or_else(|e| e.into_inner()) = Some(cached.clone());
+        Ok(cached)
     }
 
     fn token(&self, body: HashMap<String, String>, order: Vec<String>) -> Result<TokenResponse, OidcError> {
@@ -949,10 +1043,12 @@ impl RelyingParty {
 
     /// `complete`, and the tokens kept in the session cache under `session_id`
     /// (a new random handle when it is empty, returned as `Login::session_id`).
+    /// A refresh of an earlier sign-in under the same id that is still in
+    /// flight writes nothing back over this one.
     pub fn complete_session(&self, query: &HashMap<String, String>, txn: &Transaction, session_id: &str) -> Result<Login, OidcError> {
         let mut login = self.complete(query, txn)?;
         login.session_id = if session_id.is_empty() { random_token() } else { session_id.to_string() };
-        self.store().set(&login.session_id, login.clone());
+        self.write_session(&login.session_id, Some(login.clone()));
         Ok(login)
     }
 
@@ -964,39 +1060,125 @@ impl RelyingParty {
     /// A valid access token for a session: the cached one while it has more than 30
     /// seconds left, otherwise one obtained with the refresh token (with a DPoP proof when
     /// DPoP is in use), and the cache is updated. A failed refresh removes the entry.
+    ///
+    /// Concurrent calls for one session refresh once; calls for different sessions
+    /// never wait on each other. A session removed while its refresh is in flight
+    /// (`remove_session`: a sign-out, a CAEP `session-revoked`) stays removed: the
+    /// refreshed tokens are discarded and this answers an error.
     pub fn session_access_token(&self, session_id: &str) -> Result<Access, OidcError> {
+        self.refresh_session_inner(session_id, false).map(|login| login.access())
+    }
+
+    /// Refreshes a session now, whatever its access token has left, under the
+    /// same rules as `session_access_token` (one refresh per session at a time,
+    /// and nothing written back for a session removed meanwhile). Answers the
+    /// refreshed sign-in.
+    pub fn refresh_session(&self, session_id: &str) -> Result<Login, OidcError> {
+        self.refresh_session_inner(session_id, true)
+    }
+
+    fn refresh_session_inner(&self, session_id: &str, force: bool) -> Result<Login, OidcError> {
         let store = self.store();
-        let fresh = |login: &Login| login.expires_at.map_or(true, |at| at - now_sec() > SESSION_REFRESH_MARGIN_SEC);
-        let login = store.get(session_id).ok_or_else(|| OidcError::new("protocol", "there is no cached sign-in for this session"))?;
+        let fresh = |login: &Login| !force && login.expires_at.map_or(true, |at| at - now_sec() > SESSION_REFRESH_MARGIN_SEC);
+        let missing = || OidcError::new("protocol", "there is no cached sign-in for this session");
+        let login = store.get(session_id).ok_or_else(missing)?;
         if fresh(&login) {
-            return Ok(login.access());
+            return Ok(login);
         }
-        let _one = self.refreshing.lock().unwrap_or_else(|e| e.into_inner());
-        // Another caller may have refreshed while this one waited.
-        let login = store.get(session_id).ok_or_else(|| OidcError::new("protocol", "there is no cached sign-in for this session"))?;
-        if fresh(&login) {
-            return Ok(login.access());
-        }
-        if login.refresh_token.is_empty() {
-            store.remove(session_id);
-            return Err(OidcError::new("protocol", "the session's access token has expired and there is no refresh token"));
-        }
-        match self.refresh(&login.refresh_token, "", Some(&login)) {
-            Ok(mut refreshed) => {
-                refreshed.session_id = session_id.to_string();
-                store.set(session_id, refreshed.clone());
-                Ok(refreshed.access())
+        let slot = self.session_slot(session_id);
+        let result = (|| {
+            let _one = slot.refresh.lock().unwrap_or_else(|e| e.into_inner());
+            // The generation is read BEFORE the store, so a removal after this
+            // point is seen either as a missing entry or as a changed generation.
+            let generation = *slot.generation.lock().unwrap_or_else(|e| e.into_inner());
+            // Another caller may have refreshed (or removed it) while this one waited.
+            let login = store.get(session_id).ok_or_else(missing)?;
+            if fresh(&login) {
+                return Ok(login);
             }
-            Err(err) => {
-                store.remove(session_id);
-                Err(OidcError::oauth(&err.code, format!("the session's refresh was refused: {}", err.message), &err.oauth_error))
+            if login.refresh_token.is_empty() {
+                self.write_if_generation(&slot, generation, session_id, None);
+                return Err(OidcError::new("protocol", "the session's access token has expired and there is no refresh token"));
             }
+            match self.refresh(&login.refresh_token, "", Some(&login)) {
+                Ok(mut refreshed) => {
+                    refreshed.session_id = session_id.to_string();
+                    if !self.write_if_generation(&slot, generation, session_id, Some(refreshed.clone())) {
+                        return Err(OidcError::new("protocol", "the session ended while its tokens were being refreshed"));
+                    }
+                    Ok(refreshed)
+                }
+                Err(err) => {
+                    self.write_if_generation(&slot, generation, session_id, None);
+                    Err(OidcError::oauth(&err.code, format!("the session's refresh was refused: {}", err.message), &err.oauth_error))
+                }
+            }
+        })();
+        self.release_slot(session_id, slot);
+        result
+    }
+
+    /// Replaces a session's cached sign-in (for instance with profile claims
+    /// from UserInfo) only while the session is still cached: a session removed
+    /// meanwhile is not brought back. Answers whether it was written.
+    pub fn update_session(&self, session_id: &str, login: Login) -> bool {
+        let slots = self.session_slots.lock().unwrap_or_else(|e| e.into_inner());
+        let store = self.store();
+        if store.get(session_id).is_none() {
+            return false;
+        }
+        if let Some(slot) = slots.get(session_id) {
+            *slot.generation.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        }
+        store.set(session_id, login);
+        true
+    }
+
+    /// Clears a session's cached tokens (sign-out, a CAEP session-revoked). A
+    /// refresh of it in flight discards its answer instead of writing it back.
+    pub fn remove_session(&self, session_id: &str) {
+        self.write_session(session_id, None);
+    }
+
+    /// Writes (or with `None` removes) a session and bumps the generation of
+    /// any refresh in flight for it, under the slot map's lock: a refresh that
+    /// read the generation before this can no longer write.
+    fn write_session(&self, session_id: &str, login: Option<Login>) {
+        let slots = self.session_slots.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(slot) = slots.get(session_id) {
+            *slot.generation.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        }
+        match login {
+            Some(login) => self.store().set(session_id, login),
+            None => self.store().remove(session_id),
         }
     }
 
-    /// Clears a session's cached tokens (sign-out, a CAEP session-revoked).
-    pub fn remove_session(&self, session_id: &str) {
-        self.store().remove(session_id);
+    /// Compare-and-set: writes (or removes) the session only while the slot's
+    /// generation is still `generation`.
+    fn write_if_generation(&self, slot: &SessionSlot, generation: u64, session_id: &str, login: Option<Login>) -> bool {
+        let current = slot.generation.lock().unwrap_or_else(|e| e.into_inner());
+        if *current != generation {
+            return false;
+        }
+        match login {
+            Some(login) => self.store().set(session_id, login),
+            None => self.store().remove(session_id),
+        }
+        true
+    }
+
+    fn session_slot(&self, session_id: &str) -> Arc<SessionSlot> {
+        let mut slots = self.session_slots.lock().unwrap_or_else(|e| e.into_inner());
+        Arc::clone(slots.entry(session_id.to_string()).or_default())
+    }
+
+    fn release_slot(&self, session_id: &str, slot: Arc<SessionSlot>) {
+        let mut slots = self.session_slots.lock().unwrap_or_else(|e| e.into_inner());
+        // The map's reference and this one: nobody else is waiting on it.
+        if Arc::strong_count(&slot) == 2 {
+            slots.remove(session_id);
+        }
     }
 
     fn remember_code(&self, code: &str) -> Result<(), OidcError> {

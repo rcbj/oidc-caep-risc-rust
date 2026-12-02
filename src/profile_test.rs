@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
-use hmac::Mac;
+use hmac::{KeyInit, Mac};
 use p256::ecdsa::signature::Signer as _;
 use p256::elliptic_curve::Generate;
 use rsa::signature::{RandomizedSigner, SignatureEncoding};
@@ -29,7 +29,7 @@ use crate::{
     resolve_config, verify_compact_jws, AuthorizeOptions, Event, Login, MemorySessionStore, ReceiverOptions, RelyingParty, SessionStore, SignalsReceiver, Transaction,
 };
 
-const CLIENT: &str = "oidc-caep-risc-demo";
+const CLIENT: &str = "oidc-caep-risc-rust-demo";
 const SECRET: &str = "test-secret-that-is-long-enough-for-hmac-keys";
 
 fn now() -> i64 {
@@ -53,16 +53,16 @@ fn ec_jwk(kid: &str, crv: &str, point: &[u8], size: usize) -> Value {
 fn alg_keys() -> &'static AlgKeys {
     static KEYS: OnceLock<AlgKeys> = OnceLock::new();
     KEYS.get_or_init(|| {
-        let mut rng = rand::rngs::OsRng;
+        let mut rng = rand::rng();
         let p256 = p256::ecdsa::SigningKey::generate();
         let p384 = p384::ecdsa::SigningKey::generate();
         let p521 = p521::ecdsa::SigningKey::generate();
         let mut seed = [0u8; 32];
-        rand::RngCore::fill_bytes(&mut rng, &mut seed);
+        rand::Rng::fill_bytes(&mut rng, &mut seed);
         let ed = ed25519_dalek::SigningKey::from_bytes(&seed);
         let rsa = &keys().provider;
         let jwks = vec![
-            json!({"kty": "RSA", "kid": "rsa", "use": "sig", "n": b64url_encode(&rsa.n().to_bytes_be()), "e": b64url_encode(&rsa.e().to_bytes_be())}),
+            json!({"kty": "RSA", "kid": "rsa", "use": "sig", "n": b64url_encode(&rsa.n().to_be_bytes_trimmed_vartime()), "e": b64url_encode(&rsa.e().to_be_bytes_trimmed_vartime())}),
             ec_jwk("p256", "P-256", p256.verifying_key().to_sec1_point(false).as_bytes(), 32),
             ec_jwk("p384", "P-384", p384.verifying_key().to_sec1_point(false).as_bytes(), 48),
             ec_jwk("p521", "P-521", p521::ecdsa::VerifyingKey::from(&p521).to_sec1_point(false).as_bytes(), 66),
@@ -85,7 +85,7 @@ fn kid_for(alg: &str) -> &'static str {
 fn sign_raw(alg: &str, input: &[u8]) -> Vec<u8> {
     let k = alg_keys();
     let rsa = keys().provider.clone();
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     match alg {
         "RS256" => rsa::pkcs1v15::SigningKey::<Sha256>::new(rsa).sign_with_rng(&mut rng, input).to_vec(),
         "RS384" => rsa::pkcs1v15::SigningKey::<Sha384>::new(rsa).sign_with_rng(&mut rng, input).to_vec(),
@@ -128,7 +128,7 @@ fn sign_jwt(alg: &str, typ: Option<&str>, payload: &Value) -> String {
 // ---- a configurable stub provider -------------------------------------------------
 
 #[derive(Clone)]
-struct OpCfg {
+pub(crate) struct OpCfg {
     advertised: Vec<String>,
     dpop_algs: Option<Vec<String>>,
     par: bool,
@@ -144,6 +144,8 @@ struct OpCfg {
     nonce_never_satisfied: bool,
     token_type: Option<String>,
     fail_refresh: bool,
+    /// The `sub` of the next sign-in; `user-1` when unset.
+    subject: Option<String>,
 }
 
 impl Default for OpCfg {
@@ -164,6 +166,7 @@ impl Default for OpCfg {
             nonce_never_satisfied: false,
             token_type: None,
             fail_refresh: false,
+            subject: None,
         }
     }
 }
@@ -179,7 +182,7 @@ struct Seen {
     proof_jkt: Option<String>,
 }
 
-struct Op {
+pub(crate) struct Op {
     url: String,
     cfg: Mutex<OpCfg>,
     codes: Mutex<HashMap<String, HashMap<String, String>>>,
@@ -191,10 +194,20 @@ struct Op {
     token_calls: Mutex<i32>,
 }
 
+impl Op {
+    /// Whose the next sign-in is, and the `acr` its ID token carries (none
+    /// when `None`), for a test that signs several people in in turn.
+    pub(crate) fn sign_in_as(&self, subject: &str, acr: Option<&str>) {
+        let mut cfg = self.cfg.lock().unwrap();
+        cfg.subject = Some(subject.to_string());
+        cfg.acr = acr.map(str::to_string);
+    }
+}
+
 const AS_NONCE: &str = "as-nonce-1";
 const RS_NONCE: &str = "rs-nonce-1";
 
-fn start_op(cfg: OpCfg) -> &'static Op {
+pub(crate) fn start_op(cfg: OpCfg) -> &'static Op {
     // Make every key before the stub answers: generating them inside a request (an RSA
     // and a P-521 key in a debug build) can outlast the client's HTTP timeout on a busy machine.
     alg_keys();
@@ -395,9 +408,10 @@ fn op_token(op: &Op, cfg: &OpCfg, req: &Req, jkt: &str) -> (u16, Vec<(String, St
 fn mint(op: &Op, cfg: &OpCfg, row: &HashMap<String, String>, jkt: &str, token_type: &str) -> Value {
     let access = format!("at-{}", rand::random::<u64>());
     let refresh = format!("rt-{}", rand::random::<u64>());
+    let subject = cfg.subject.clone().unwrap_or_else(|| "user-1".into());
     let mut payload = json!({
-        "iss": op.url, "sub": "user-1", "aud": CLIENT, "exp": now() + 300, "iat": now() + cfg.iat_offset,
-        "email": "user-1@example.com", "sid": "sid-1"
+        "iss": op.url, "sub": subject, "aud": CLIENT, "exp": now() + 300, "iat": now() + cfg.iat_offset,
+        "email": format!("{subject}@example.com"), "sid": "sid-1"
     });
     if !row.get("nonce").map(String::is_empty).unwrap_or(true) {
         payload["nonce"] = json!(row["nonce"]);
@@ -416,7 +430,7 @@ fn mint(op: &Op, cfg: &OpCfg, row: &HashMap<String, String>, jkt: &str, token_ty
 
 // ---- helpers ------------------------------------------------------------------------
 
-fn base(op: &Op, over: Value) -> JsonMap {
+pub(crate) fn base(op: &Op, over: Value) -> JsonMap {
     let mut doc = json!({
         "metadataUrl": format!("{}/.well-known/openid-configuration", op.url),
         "clientId": CLIENT,
@@ -435,7 +449,7 @@ fn base(op: &Op, over: Value) -> JsonMap {
     doc.as_object().cloned().unwrap()
 }
 
-fn rp_for(op: &Op, over: Value) -> RelyingParty {
+pub(crate) fn rp_for(op: &Op, over: Value) -> RelyingParty {
     RelyingParty::create(base(op, over)).unwrap()
 }
 
@@ -459,7 +473,7 @@ fn last(op: &Op, path: &str) -> Seen {
     seen(op, path).pop().unwrap_or_else(|| panic!("no request to {path}"))
 }
 
-fn dpop_cfg() -> OpCfg {
+pub(crate) fn dpop_cfg() -> OpCfg {
     OpCfg { dpop_algs: Some(vec!["ES256".into(), "RS256".into()]), ..OpCfg::default() }
 }
 

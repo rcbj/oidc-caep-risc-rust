@@ -11,6 +11,8 @@ mod error;
 mod http;
 mod idtoken;
 mod keys;
+#[cfg(feature = "pep")]
+pub mod pep;
 mod pkce;
 mod rp;
 mod ssf;
@@ -27,10 +29,24 @@ pub use rp::{Access, AuthorizeOptions, EndSessionOptions, Login, MemorySessionSt
 pub use ssf::{subject_of, verify_compact_jws, Event, ReceiverHealth, ReceiverOptions, SignalEvent, SignalsReceiver};
 pub use value::JsonMap;
 
+#[cfg(all(test, feature = "local"))]
+mod authzen_test;
+// The demo's PEP routes, driven in process: src/demo_pep_test.rs includes
+// demo/main.rs, which names this crate as an application does.
+#[cfg(all(test, feature = "local"))]
+extern crate self as oidc_caep_risc;
+#[cfg(all(test, feature = "local"))]
+mod demo_pep_test;
+#[cfg(all(test, feature = "pep"))]
+mod pep_test;
+#[cfg(test)]
+mod concurrency_test;
 #[cfg(test)]
 mod profile_test;
 #[cfg(test)]
 mod proxy_gaps_test;
+#[cfg(test)]
+mod subjects_test;
 #[cfg(test)]
 mod suite;
 #[cfg(test)]

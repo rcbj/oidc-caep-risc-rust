@@ -23,7 +23,7 @@ use crate::idtoken::hash_claim;
 use crate::value::JsonMap;
 use crate::{resolve_config, subject_of, verify_compact_jws, AuthorizeOptions, Event, OidcError, ReceiverOptions, RelyingParty, SignalsReceiver, Transaction, DEFAULT_SCOPES};
 
-const CLIENT: &str = "oidc-caep-risc-demo";
+const CLIENT: &str = "oidc-caep-risc-rust-demo";
 const SECRET: &str = "test-secret";
 const SCOPES: &str = "openid profile email offline_access ssf.read ssf.manage";
 
@@ -37,12 +37,12 @@ pub(crate) struct Keys {
 pub(crate) fn keys() -> &'static Keys {
     static KEYS: OnceLock<Keys> = OnceLock::new();
     KEYS.get_or_init(|| {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let provider = RsaPrivateKey::new(&mut rng, 2048).unwrap();
         let client = RsaPrivateKey::new(&mut rng, 2048).unwrap();
         let client_pem = client.to_pkcs8_pem(LineEnding::LF).unwrap().to_string();
-        let n = b64url_encode(&provider.n().to_bytes_be());
-        let e = b64url_encode(&provider.e().to_bytes_be());
+        let n = b64url_encode(&provider.n().to_be_bytes_trimmed_vartime());
+        let e = b64url_encode(&provider.e().to_be_bytes_trimmed_vartime());
         Keys {
             client_public: client.to_public_key(),
             provider_jwk: json!({"kty": "RSA", "n": n, "e": e, "kid": "op", "alg": "RS256", "use": "sig"}),
@@ -52,12 +52,12 @@ pub(crate) fn keys() -> &'static Keys {
     })
 }
 
-fn sign_id_token(payload: &Value, corrupt: bool) -> String {
+pub(crate) fn sign_id_token(payload: &Value, corrupt: bool) -> String {
     let header = json!({"alg": "RS256", "kid": "op", "typ": "JWT"});
     let h = b64url_encode(&serde_json::to_vec(&header).unwrap());
     let p = b64url_encode(&serde_json::to_vec(payload).unwrap());
     let signing = format!("{h}.{p}");
-    let sig = SigningKey::<Sha256>::new(keys().provider.clone()).sign_with_rng(&mut rand::thread_rng(), signing.as_bytes()).to_vec();
+    let sig = SigningKey::<Sha256>::new(keys().provider.clone()).sign_with_rng(&mut rand::rng(), signing.as_bytes()).to_vec();
     let mut encoded = URL_SAFE_NO_PAD.encode(sig);
     if corrupt && !encoded.is_empty() {
         let flip = if encoded.starts_with('A') { 'B' } else { 'A' };
@@ -112,6 +112,9 @@ pub(crate) struct Stub {
 }
 
 pub(crate) fn start_provider() -> &'static Stub {
+    // The provider's RSA key before the stub answers: made inside the first
+    // /jwks it can outlast the client's 15 s timeout on a busy runner (#41).
+    keys();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let stub: &'static Stub = Box::leak(Box::new(Stub {
@@ -212,6 +215,7 @@ pub(crate) fn write_res(stream: &mut TcpStream, status: u16, extra: &[(String, S
         201 => "Created",
         204 => "No Content",
         302 => "Found",
+        304 => "Not Modified",
         400 => "Bad Request",
         401 => "Unauthorized",
         404 => "Not Found",
@@ -265,7 +269,7 @@ fn handle(stub: &Stub, req: &Req) -> (u16, Vec<(String, String)>, Vec<u8>) {
         }
         let values = form(&req.body);
         let mut buf = [0u8; 8];
-        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut buf);
+        rand::Rng::fill_bytes(&mut rand::rng(), &mut buf);
         let request_uri = format!("urn:par:{}", URL_SAFE_NO_PAD.encode(buf));
         stub.pushed.lock().unwrap().insert(request_uri.clone(), values);
         return json_res(201, json!({"request_uri": request_uri, "expires_in": 60}));
@@ -282,7 +286,7 @@ fn handle(stub: &Stub, req: &Req) -> (u16, Vec<(String, String)>, Vec<u8>) {
             return json_res(400, json!({"error": "invalid_request"}));
         }
         let mut buf = [0u8; 16];
-        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut buf);
+        rand::Rng::fill_bytes(&mut rand::rng(), &mut buf);
         let code = URL_SAFE_NO_PAD.encode(buf);
         let mut row = HashMap::new();
         row.insert("sub".into(), "user-1".into());
@@ -360,8 +364,8 @@ fn metadata(stub: &Stub) -> Value {
 fn token_for(stub: &Stub, row: &HashMap<String, String>) -> Value {
     let mut a = [0u8; 16];
     let mut r = [0u8; 16];
-    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut a);
-    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut r);
+    rand::Rng::fill_bytes(&mut rand::rng(), &mut a);
+    rand::Rng::fill_bytes(&mut rand::rng(), &mut r);
     let access_token = URL_SAFE_NO_PAD.encode(a);
     let refresh_token = URL_SAFE_NO_PAD.encode(r);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
@@ -731,13 +735,13 @@ pub(crate) struct SsfKeys {
 pub(crate) fn ssf_keys() -> &'static SsfKeys {
     static KEYS: OnceLock<SsfKeys> = OnceLock::new();
     KEYS.get_or_init(|| {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let private = RsaPrivateKey::new(&mut rng, 2048).unwrap();
         let other = RsaPrivateKey::new(&mut rng, 2048).unwrap();
         let mut jwk = JsonMap::new();
         jwk.insert("kty".into(), json!("RSA"));
-        jwk.insert("n".into(), json!(b64url_encode(&private.n().to_bytes_be())));
-        jwk.insert("e".into(), json!(b64url_encode(&private.e().to_bytes_be())));
+        jwk.insert("n".into(), json!(b64url_encode(&private.n().to_be_bytes_trimmed_vartime())));
+        jwk.insert("e".into(), json!(b64url_encode(&private.e().to_be_bytes_trimmed_vartime())));
         jwk.insert("kid".into(), json!("k1"));
         jwk.insert("alg".into(), json!("RS256"));
         jwk.insert("use".into(), json!("sig"));
@@ -749,7 +753,7 @@ pub(crate) fn sign_set(payload: &Value, key: &RsaPrivateKey, header: Value) -> S
     let h = b64url_encode(&serde_json::to_vec(&header).unwrap());
     let p = b64url_encode(&serde_json::to_vec(payload).unwrap());
     let signing = format!("{h}.{p}");
-    let sig = SigningKey::<Sha256>::new(key.clone()).sign_with_rng(&mut rand::thread_rng(), signing.as_bytes()).to_vec();
+    let sig = SigningKey::<Sha256>::new(key.clone()).sign_with_rng(&mut rand::rng(), signing.as_bytes()).to_vec();
     format!("{signing}.{}", URL_SAFE_NO_PAD.encode(sig))
 }
 
@@ -768,6 +772,22 @@ pub(crate) struct Transmitter {
     /// When set, a DPoP request without this nonce is answered 401 use_dpop_nonce.
     pub(crate) nonce: Mutex<Option<String>>,
     pub(crate) nonce_refusals: Mutex<i32>,
+    /// A poll stream that already exists: GET lists it, PATCH merges into it.
+    pub(crate) existing: Mutex<Option<Value>>,
+    /// Every PATCH body, and whether PATCH is refused (405).
+    pub(crate) patches: Mutex<Vec<Value>>,
+    pub(crate) refuse_patch: Mutex<bool>,
+    /// When not 0, every poll is answered with this status (a transmitter down).
+    pub(crate) poll_status: Mutex<u16>,
+    /// Whether the configuration publishes add_subject_endpoint and
+    /// remove_subject_endpoint (SSF 1.0 sections 8.1.3.2 and 8.1.3.3).
+    pub(crate) subject_endpoints: Mutex<bool>,
+    /// When not 0, every Add/Remove Subject is answered with this status.
+    pub(crate) subject_status: Mutex<u16>,
+    /// Every Add/Remove Subject call, in order: "add" or "remove", and its body.
+    pub(crate) subject_calls: Mutex<Vec<(String, Value)>>,
+    /// When set, `POST /ssf/verify` queues one verification SET for the next poll.
+    pub(crate) enqueue_verification: Mutex<bool>,
 }
 
 /// A DPoP proof read and verified the way a server would (RFC 9449 section 4.3).
@@ -830,6 +850,14 @@ pub(crate) fn start_transmitter() -> &'static Transmitter {
         proofs: Mutex::new(Vec::new()),
         nonce: Mutex::new(None),
         nonce_refusals: Mutex::new(0),
+        existing: Mutex::new(None),
+        patches: Mutex::new(Vec::new()),
+        refuse_patch: Mutex::new(false),
+        poll_status: Mutex::new(0),
+        subject_endpoints: Mutex::new(false),
+        subject_status: Mutex::new(0),
+        subject_calls: Mutex::new(Vec::new()),
+        enqueue_verification: Mutex::new(false),
     }));
     thread::spawn(move || {
         for stream in listener.incoming() {
@@ -873,19 +901,54 @@ fn handle_tx(tx: &Transmitter, req: &Req) -> (u16, Vec<(String, String)>, Vec<u8
         return json_res(401, json!({"error": "invalid_token"}));
     }
     if req.path == "/.well-known/ssf-configuration" {
-        return json_res(200, json!({
+        let mut config = json!({
             "issuer": tx.url,
             "jwks_uri": format!("{}/jwks", tx.url),
             "configuration_endpoint": format!("{}/ssf/stream", tx.url),
             "verification_endpoint": format!("{}/ssf/verify", tx.url),
             "delivery_methods_supported": ["urn:ietf:rfc:8936"]
-        }));
+        });
+        if *tx.subject_endpoints.lock().unwrap() {
+            config["add_subject_endpoint"] = json!(format!("{}/ssf/subjects:add", tx.url));
+            config["remove_subject_endpoint"] = json!(format!("{}/ssf/subjects:remove", tx.url));
+        }
+        return json_res(200, config);
+    }
+    if (req.path == "/ssf/subjects:add" || req.path == "/ssf/subjects:remove") && req.method == "POST" {
+        let doc: Value = serde_json::from_str(&req.body).unwrap_or(Value::Null);
+        let kind = if req.path.ends_with("add") { "add" } else { "remove" };
+        tx.subject_calls.lock().unwrap().push((kind.to_string(), doc));
+        let status = *tx.subject_status.lock().unwrap();
+        if status != 0 {
+            return json_res(status, json!({"err": "access_denied", "description": "no active session for this subject"}));
+        }
+        // SSF 1.0: Add Subject answers 200, Remove Subject 204.
+        return if kind == "add" { json_res(200, json!({})) } else { (204, vec![], Vec::new()) };
     }
     if req.path == "/jwks" {
         return json_res(200, json!({"keys": [ssf_keys().jwk]}));
     }
     if req.path == "/ssf/stream" && req.method == "GET" {
-        return json_res(200, json!([]));
+        return json_res(200, json!(tx.existing.lock().unwrap().iter().cloned().collect::<Vec<_>>()));
+    }
+    if req.path == "/ssf/stream" && req.method == "PATCH" {
+        let doc: Value = serde_json::from_str(&req.body).unwrap_or(json!({}));
+        tx.patches.lock().unwrap().push(doc.clone());
+        if *tx.refuse_patch.lock().unwrap() {
+            return json_res(405, json!({"error": "method_not_allowed"}));
+        }
+        let mut existing = tx.existing.lock().unwrap();
+        let Some(stream) = existing.as_mut().filter(|s| s["stream_id"] == doc["stream_id"]) else {
+            return json_res(404, json!({"error": "not_found"}));
+        };
+        if let Some(events) = doc.get("events_requested") {
+            stream["events_requested"] = events.clone();
+            stream["events_delivered"] = events.clone();
+        }
+        // An answer without delivery: the receiver keeps the one it listed.
+        let mut answer = stream.clone();
+        answer.as_object_mut().unwrap().remove("delivery");
+        return json_res(200, answer);
     }
     if req.path == "/ssf/stream" && req.method == "POST" {
         let doc: Value = serde_json::from_str(&req.body).unwrap_or(json!({}));
@@ -904,11 +967,20 @@ fn handle_tx(tx: &Transmitter, req: &Req) -> (u16, Vec<(String, String)>, Vec<u8
     }
     if req.path == "/ssf/verify" {
         let doc: Value = serde_json::from_str(&req.body).unwrap_or(json!({}));
-        *tx.verify_state.lock().unwrap() = doc.get("state").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let state = doc.get("state").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        *tx.verify_state.lock().unwrap() = state.clone();
         *tx.verify_status.lock().unwrap() = 204;
+        if *tx.enqueue_verification.lock().unwrap() {
+            let extra = if state.is_empty() { json!({}) } else { json!({"state": state}) };
+            deliver(tx, &Event::get("verification"), json!({}), extra, None);
+        }
         return (204, vec![], Vec::new());
     }
     if req.path.starts_with("/ssf/poll/") {
+        let failing = *tx.poll_status.lock().unwrap();
+        if failing != 0 {
+            return (failing, vec![], b"{\"err\":\"down\"}".to_vec());
+        }
         let doc: Value = serde_json::from_str(&req.body).unwrap_or(json!({}));
         if let Some(list) = doc.get("ack").and_then(|v| v.as_array()) {
             let mut acked = tx.acked.lock().unwrap();
@@ -949,7 +1021,7 @@ fn handle_tx(tx: &Transmitter, req: &Req) -> (u16, Vec<(String, String)>, Vec<u8
 
 pub(crate) fn deliver(tx: &Transmitter, event_type: &str, sub_id: Value, extra: Value, key: Option<&RsaPrivateKey>) -> String {
     let mut buf = [0u8; 16];
-    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut buf);
+    rand::Rng::fill_bytes(&mut rand::rng(), &mut buf);
     let jti = format!("{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
         buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7], buf[8], buf[9], buf[10], buf[11], buf[12], buf[13], buf[14], buf[15]);
     let mut event = json!({"event_timestamp": 1});

@@ -13,27 +13,34 @@ keywords = ["oidc", "openid", "oauth2", "caep", "risc"]
 categories = ["authentication"]
 
 [dependencies]
-base64 = "0.22"
-ed25519-dalek = "2"
-hmac = "0.12"
+base64 = "0.23"
+ed25519-dalek = "3"
+hmac = "0.13"
 native-tls = "0.2"
 p256 = { version = "0.14", features = ["ecdsa", "pem", "getrandom"] }
 p384 = { version = "0.14", features = ["ecdsa"] }
 p521 = { version = "0.14", features = ["ecdsa"] }
-rand = "0.8"
-rsa = { version = "0.9", features = ["pem", "sha2"] }
+rand = "0.10"
+rsa = { version = "0.10", features = ["pkcs1v15"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-sha2 = "0.10"
-signature = "2"
+sha2 = "0.11"
+signature = "3"
 tiny_http = "0.12"
 tokio = { version = "1", features = ["rt"], optional = true }
 ureq = { version = "2.12", default-features = false, features = ["tls", "native-tls"] }
 url = "2"
+# The embedded iya-sts PEP (the `pep` feature; iya-sts#1206).
+iya-pep = { version = "0.1.0", optional = true }
 
 [features]
 # The async API (`create_async`, `complete_session_async`, `start_async`, ...),
 # for an application on a tokio runtime. See src/async_api.rs.
-tokio = ["dep:tokio"]
+tokio = ["dep:tokio", "iya-pep?/tokio"]
+# The embedded iya-sts PEP in `central` mode: every decision is an AuthZEN
+# evaluation at the service.
+pep = ["dep:iya-pep"]
+# `local` mode too: the PEP's XACML engine decides in process.
+local = ["pep", "iya-pep/local"]
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros"] }

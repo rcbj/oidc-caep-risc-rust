@@ -1,6 +1,6 @@
 {
   "metadataUrl": "https://localhost:8081/.well-known/openid-configuration",
-  "client_id": "oidc-caep-risc-demo",
+  "client_id": "oidc-caep-risc-rust-demo",
   "clientSecret": "file:generated/client-secret",
   "redirectUri": "http://localhost:3000/callback",
   "postLogoutRedirectUri": "http://localhost:3000/",

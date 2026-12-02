@@ -8,7 +8,7 @@ use crate::b64::b64url_encode;
 /// 32 random bytes, base64url. A PKCE verifier and a state or nonce.
 pub fn random_token() -> String {
     let mut buf = [0u8; 32];
-    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut buf);
+    rand::Rng::fill_bytes(&mut rand::rng(), &mut buf);
     b64url_encode(&buf)
 }
 
