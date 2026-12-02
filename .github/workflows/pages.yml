@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: 2026 Iya CyberSecurity Solutions, LLC
+# SPDX-License-Identifier: MIT
+#
+# Builds the documentation as a Jekyll site and deploys it to GitHub Pages on
+# every update of main. docs/ is the frame. The repository README is the home
+# page, and docs/remote-pep.md is the remote PEP guide. Links that leave those
+# files are rewritten in a staging copy. A guard fails the build if any
+# `](../` link is left.
+#
+# Pages must exist and build from GitHub Actions before the first deploy:
+#
+#     gh api --method POST repos/rcbj/<repo>/pages -f build_type=workflow
+name: Deploy docs to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
+        with:
+          enablement: true
+
+      - name: Stage the site
+        env:
+          BLOB: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}
+        run: |
+          set -euo pipefail
+          rm -rf _site_src
+          cp -r docs _site_src
+          {
+            printf -- '---\ntitle: Using the iya-sts Remote PEP\n---\n\n'
+            sed -e 's#](\.\./README\.md#](index.md#g' docs/remote-pep.md
+          } > _site_src/remote-pep.md
+          {
+            printf -- '---\ntitle: %s\n---\n\n' "${GITHUB_REPOSITORY#*/}"
+            sed -e 's#](docs/remote-pep\.md#](remote-pep.md#g' \
+                -e "s#](\.github/#](${BLOB}/.github/#g" \
+                README.md
+          } > _site_src/index.md
+          if grep -nE '\]\(\.\./' _site_src/*.md; then
+            echo "A link above points outside the site; rewrite it in this step." >&2
+            exit 1
+          fi
+
+      - name: Build with Jekyll
+        uses: actions/jekyll-build-pages@v1
+        with:
+          source: ./_site_src
+          destination: ./_site
+
+      - name: Check the site
+        run: |
+          for page in index.html remote-pep.html; do
+            [ -f "_site/$page" ] || { echo "_site/$page is missing." >&2; find _site -maxdepth 2 -type f | head; exit 1; }
+          done
+
+      - uses: actions/upload-pages-artifact@v5
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

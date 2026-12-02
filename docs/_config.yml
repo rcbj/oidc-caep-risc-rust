@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Iya CyberSecurity Solutions, LLC
+# SPDX-License-Identifier: MIT
+#
+# Jekyll configuration. ../.github/workflows/pages.yml builds this site
+# from the repository README and docs/remote-pep.md on every update of main.
+title: oidc-caep-risc-rust
+tagline: documentation
+description: "Server-side OpenID Connect confidential client with CAEP and RISC for Rust"
+theme: minima
+show_excerpts: false
+baseurl: "/oidc-caep-risc-rust"
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: default
+plugins:
+  - jekyll-relative-links
