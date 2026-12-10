@@ -612,7 +612,7 @@ def wait_for(driver, predicate, what):
 
 
 # The embedded PEP (#46). Names are fixed: the iya-sts is always a fresh one.
-PEP_NAME = "pep-oidc-demo"
+PEP_NAME = "pep-oidc-caep-risc-rust-demo"
 PEP_KEY = "generated/pep-key.pem"  # relative to demo/; .dockerignore keeps it out of the image
 PEP_LOCAL_CONFIG = "oidc.pep-local.json"
 # The PEP's names, its policy and its key path are the install script's:
