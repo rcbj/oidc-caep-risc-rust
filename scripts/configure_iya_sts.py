@@ -38,7 +38,7 @@ TIMEOUT_S = 15
 # directory here; the `pep` section names it as the demo process reads it,
 # from its working directory (the repository root, or /app in the image).
 PEP_MODES = ("central", "local")
-PEP_NAME = "pep-oidc-demo"
+PEP_NAME = "pep-oidc-caep-risc-rust-demo"
 PEP_KEY = "generated/pep-key.pem"
 PEP_KEY_IN_SECTION = "demo/generated/pep-key.pem"
 PEP_GROUP = "remote-peps"
@@ -184,7 +184,7 @@ def usage():
                   modes: an existing key and account are kept, and the script's own policy
                   (OWN_POLICY_IDS) is written again with the current rules; any other policy
                   is left alone.
-  --pep-name      The PEP's service account (default: pep-oidc-demo).
+  --pep-name      The PEP's service account (default: pep-oidc-caep-risc-rust-demo).
   --dry-run       Print what would be done, and send nothing. Does not write a secret.
 
 The management API secret is ADMIN_API_CLIENT_SECRET or STS_ADMIN_API_CLIENT_SECRET."""
