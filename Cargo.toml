@@ -2,6 +2,7 @@
 name = "oidc-caep-risc"
 version = "0.3.0"
 edition = "2021"
+rust-version = "1.88"
 license = "MIT"
 authors = ["rcbjBlueMars <9321971+rcbjBlueMars@users.noreply.github.com>"]
 description = "Confidential OpenID Connect relying party and one CAEP/RISC poll stream"
