@@ -15,6 +15,7 @@ mod keys;
 pub mod pep;
 mod pkce;
 mod rp;
+mod sigalg;
 mod ssf;
 mod value;
 
@@ -24,6 +25,7 @@ pub use discovery::DEFAULT_SCOPES;
 pub use dpop::{Dpop, DPOP_ALG};
 pub use error::OidcError;
 pub use idtoken::{hash_claim, validate_id_token};
+pub use keys::{ASYMMETRIC as JWS_ALGORITHMS, SYMMETRIC as ID_TOKEN_HMAC_ALGORITHMS};
 pub use pkce::{code_challenge_s256, random_token};
 pub use rp::{Access, AuthorizeOptions, EndSessionOptions, Login, MemorySessionStore, RelyingParty, SessionStore, SessionStoreStats, Transaction, DEFAULT_SESSION_MAX_ENTRIES, DEFAULT_SESSION_TTL_SEC, SESSION_REFRESH_MARGIN_SEC};
 pub use ssf::{subject_of, verify_compact_jws, Event, ReceiverHealth, ReceiverOptions, SignalEvent, SignalsReceiver};
@@ -45,6 +47,8 @@ mod concurrency_test;
 mod profile_test;
 #[cfg(test)]
 mod proxy_gaps_test;
+#[cfg(test)]
+mod sig_interop_test;
 #[cfg(test)]
 mod subjects_test;
 #[cfg(test)]

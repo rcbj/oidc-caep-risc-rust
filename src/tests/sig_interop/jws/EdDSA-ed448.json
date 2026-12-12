@@ -1,0 +1,44 @@
+{
+  "alg": "EdDSA",
+  "variant": "ed448",
+  "description": "EdDSA on Ed448 (RFC 8037), pure, empty context, 114-octet signature",
+  "jwks": {
+    "keys": [
+      {
+        "kty": "OKP",
+        "crv": "Ed448",
+        "x": "-EJbquLoHO-kecx_-cfcC7I-fcgEabIzpr7eGxMppiUyE5wwn69wi1sBauX9782dNcQqWolFDJEA",
+        "kid": "sigvec-eddsa-ed448",
+        "alg": "EdDSA",
+        "use": "sig"
+      }
+    ]
+  },
+  "token": "eyJ0eXAiOiJzZWNldmVudCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6InNpZ3ZlYy1lZGRzYS1lZDQ0OCJ9.eyJpc3MiOiJodHRwczovL3N0cy5leGFtcGxlLnRlc3QvcmVhbG1zL2ludGVyb3AiLCJhdWQiOiJodHRwczovL3JlY2VpdmVyLmV4YW1wbGUudGVzdC9zc2YiLCJpYXQiOjE3OTcwMzM2MDAsImp0aSI6InNpZ3ZlYy1FZERTQS1lZDQ0OC0xNSIsInN1Yl9pZCI6eyJmb3JtYXQiOiJlbWFpbCIsImVtYWlsIjoidXNlckBleGFtcGxlLnRlc3QifSwiZXZlbnRzIjp7Imh0dHBzOi8vc2NoZW1hcy5vcGVuaWQubmV0L3NlY2V2ZW50L2NhZXAvZXZlbnQtdHlwZS9zZXNzaW9uLXJldm9rZWQiOnsiZXZlbnRfdGltZXN0YW1wIjoxNzk3MDMzNjAwLCJpbml0aWF0aW5nX2VudGl0eSI6InBvbGljeSIsInJlYXNvbl9hZG1pbiI6eyJlbiI6IkludGVyb3AgdGVzdCB2ZWN0b3IifX19fQ.cycYQA7tqgnZEkqfFvB3MfYn-BOhfAcdLh2O9t2GBYn6hi1eOaWFiUeybfOrMSZlrbSeqnHZPOgAJG8jweW1PJuD1yQJj9VP0m94mXTYRu--sOLDeg3ZQav5DcTF3pC63034YngU9YmhmU2oIzjKJgcA",
+  "payload": {
+    "iss": "https://sts.example.test/realms/interop",
+    "aud": "https://receiver.example.test/ssf",
+    "iat": 1797033600,
+    "jti": "sigvec-EdDSA-ed448-15",
+    "sub_id": {
+      "format": "email",
+      "email": "user@example.test"
+    },
+    "events": {
+      "https://schemas.openid.net/secevent/caep/event-type/session-revoked": {
+        "event_timestamp": 1797033600,
+        "initiating_entity": "policy",
+        "reason_admin": {
+          "en": "Interop test vector"
+        }
+      }
+    }
+  },
+  "header": {
+    "typ": "secevent+jwt",
+    "alg": "EdDSA",
+    "kid": "sigvec-eddsa-ed448"
+  },
+  "signature_octets": 114,
+  "expect": "valid"
+}

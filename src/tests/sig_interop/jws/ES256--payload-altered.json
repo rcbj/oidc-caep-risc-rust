@@ -1,0 +1,44 @@
+{
+  "alg": "ES256",
+  "variant": null,
+  "description": "ECDSA P-256 SHA-256, R||S 64 octets — NEGATIVE: payload changed (jti) after signing; signature unchanged",
+  "jwks": {
+    "keys": [
+      {
+        "kty": "EC",
+        "x": "YaV7jHRG6tyPlhWmq_d2yL5tueQrv2vHxoQYNwTdmRo",
+        "y": "9y_LcN-76cWS6dfCdfdAxOKMUFBsAE_wDUr8wkH3iD8",
+        "crv": "P-256",
+        "kid": "sigvec-es256",
+        "alg": "ES256",
+        "use": "sig"
+      }
+    ]
+  },
+  "token": "eyJhbGciOiJFUzI1NiIsInR5cCI6InNlY2V2ZW50K2p3dCIsImtpZCI6InNpZ3ZlYy1lczI1NiJ9.eyJpc3MiOiJodHRwczovL3N0cy5leGFtcGxlLnRlc3QvcmVhbG1zL2ludGVyb3AiLCJhdWQiOiJodHRwczovL3JlY2VpdmVyLmV4YW1wbGUudGVzdC9zc2YiLCJpYXQiOjE3OTcwMzM2MDAsImp0aSI6InNpZ3ZlYy1FUzI1Ni0xMC1hbHRlcmVkIiwic3ViX2lkIjp7ImZvcm1hdCI6ImVtYWlsIiwiZW1haWwiOiJ1c2VyQGV4YW1wbGUudGVzdCJ9LCJldmVudHMiOnsiaHR0cHM6Ly9zY2hlbWFzLm9wZW5pZC5uZXQvc2VjZXZlbnQvY2FlcC9ldmVudC10eXBlL3Nlc3Npb24tcmV2b2tlZCI6eyJldmVudF90aW1lc3RhbXAiOjE3OTcwMzM2MDAsImluaXRpYXRpbmdfZW50aXR5IjoicG9saWN5IiwicmVhc29uX2FkbWluIjp7ImVuIjoiSW50ZXJvcCB0ZXN0IHZlY3RvciJ9fX19.XF9SDDuMFnUdjkfTShyrUudhXZRkZoS8ShC0Vz0c7BRTgs-xPSWRQfp0E1Pl_L-pnNQcGRk6CgeWB_Fr-v6t8g",
+  "payload": {
+    "iss": "https://sts.example.test/realms/interop",
+    "aud": "https://receiver.example.test/ssf",
+    "iat": 1797033600,
+    "jti": "sigvec-ES256-10-altered",
+    "sub_id": {
+      "format": "email",
+      "email": "user@example.test"
+    },
+    "events": {
+      "https://schemas.openid.net/secevent/caep/event-type/session-revoked": {
+        "event_timestamp": 1797033600,
+        "initiating_entity": "policy",
+        "reason_admin": {
+          "en": "Interop test vector"
+        }
+      }
+    }
+  },
+  "header": {
+    "alg": "ES256",
+    "typ": "secevent+jwt",
+    "kid": "sigvec-es256"
+  },
+  "expect": "invalid"
+}

@@ -1,0 +1,44 @@
+{
+  "alg": "RS512",
+  "variant": null,
+  "description": "RSASSA-PKCS1-v1_5 SHA-512, RSA-3072",
+  "jwks": {
+    "keys": [
+      {
+        "kty": "RSA",
+        "n": "rlitIliqwmKMs8eGqawmU_ERHvmAf3nAWFXUmDrnCHMF3A-o0rQ3ON0ZA8kKLY8QG-oqZlsDjSqxWYILwUVH8TdaqS5J58M39CMNRQ-L--c4MKYzjF1Oo97j2xur_0kg0l_q1ol89pqYDq5x3ZOiFam-pEcxPbW4ABo96lD9LOV39ll6FzJdPvjLXzGmR4oVNKkDevpiRwV4GsxHLCzQIiGNhYscy2n-UOI0ucZ5vAlSzb0DkZHhbGBIO1rYTLU_k0x78dKBRs-Ed13N6EiK7uWdO2phqb9GvqhO63m5SicqHgx_CYJFSez0NUzJZSX1tt6LGyi0v4P7azw697cltggd0h78btD-ANyH4FitZvv3tPbbhgVEWSkCp9elzdnw9dcY2dbCkD5JO4O0YON-8N6wqpNUo9oE97nGL2aRttWhf-EIDTLmjtuhYdPWM4lSfKqWjrMkU6_ousOsK-raj5RFUFdR6vspQAKRJNH8hdSkh5LnQrHHUh8aHKV7WrUR",
+        "e": "AQAB",
+        "kid": "sigvec-rs512",
+        "alg": "RS512",
+        "use": "sig"
+      }
+    ]
+  },
+  "token": "eyJhbGciOiJSUzUxMiIsInR5cCI6InNlY2V2ZW50K2p3dCIsImtpZCI6InNpZ3ZlYy1yczUxMiJ9.eyJpc3MiOiJodHRwczovL3N0cy5leGFtcGxlLnRlc3QvcmVhbG1zL2ludGVyb3AiLCJhdWQiOiJodHRwczovL3JlY2VpdmVyLmV4YW1wbGUudGVzdC9zc2YiLCJpYXQiOjE3OTcwMzM2MDAsImp0aSI6InNpZ3ZlYy1SUzUxMi02Iiwic3ViX2lkIjp7ImZvcm1hdCI6ImVtYWlsIiwiZW1haWwiOiJ1c2VyQGV4YW1wbGUudGVzdCJ9LCJldmVudHMiOnsiaHR0cHM6Ly9zY2hlbWFzLm9wZW5pZC5uZXQvc2VjZXZlbnQvY2FlcC9ldmVudC10eXBlL3Nlc3Npb24tcmV2b2tlZCI6eyJldmVudF90aW1lc3RhbXAiOjE3OTcwMzM2MDAsImluaXRpYXRpbmdfZW50aXR5IjoicG9saWN5IiwicmVhc29uX2FkbWluIjp7ImVuIjoiSW50ZXJvcCB0ZXN0IHZlY3RvciJ9fX19.A_HFC4g3JbptwqTSoWZv4Da-cLJ7mjt2A5LVKZxCPZqRGmQdGtRYZ_01fLiiZeh4IAoYG9N81Iz5bFDCmaG6b6YFRCnca6iO_-iIW770olzJ73CWHPgehhSF0_lP0CMXqFC8mJiJv8HqQdFS9FmhbT0wBpcFmzqIZUlBGkwiFv62hF-VY9l1hz2iGcwCP865HkIvoC8I-xcRd7bvJpcoTlsECo2NyOKzu8zw3Pi6tatTytCekp_ZzheTNIPtQqg85bjTsctuM_ofmWpdzBioj-FDSXSZ_XA6bgPWKAtlmlWamR2abxi3N2iaiV0ynI4sil8V9hyvWj58l86mkbAYZ2i_08dDTGoA8iluaWNTIYV7IJ8cz7yrvkcvmPlNPG1w1KZJPslyr_RP6WzU0Wu0sgfcXsCrM_C0BuEADodqLdP1078plucvqaRXdRNNMTHwJTFM50QFf4JcvBtgCHVJcEGjP0Sdmb4-eH-r6Vo-c8gg0nt9Tr1LJ2ZPUZ652bd_",
+  "payload": {
+    "iss": "https://sts.example.test/realms/interop",
+    "aud": "https://receiver.example.test/ssf",
+    "iat": 1797033600,
+    "jti": "sigvec-RS512-6",
+    "sub_id": {
+      "format": "email",
+      "email": "user@example.test"
+    },
+    "events": {
+      "https://schemas.openid.net/secevent/caep/event-type/session-revoked": {
+        "event_timestamp": 1797033600,
+        "initiating_entity": "policy",
+        "reason_admin": {
+          "en": "Interop test vector"
+        }
+      }
+    }
+  },
+  "header": {
+    "alg": "RS512",
+    "typ": "secevent+jwt",
+    "kid": "sigvec-rs512"
+  },
+  "signature_octets": 384,
+  "expect": "valid"
+}

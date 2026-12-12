@@ -1,0 +1,42 @@
+{
+  "alg": "HS384",
+  "variant": null,
+  "description": "HMAC SHA-384 with a 64-octet client secret — NEGATIVE: one byte of the signature flipped",
+  "jwks": {
+    "keys": [
+      {
+        "kty": "oct",
+        "kid": "sigvec-hs384",
+        "alg": "HS384",
+        "use": "sig",
+        "k": "MycdeUuM3pHM8z7gTSTxRafFHXVF0j3Uu8SaDZU-qhvpjPj4Nb-cSD3SHKBmGIohR62kgtHg3AXygLklWZHoeg"
+      }
+    ]
+  },
+  "token": "eyJhbGciOiJIUzM4NCIsInR5cCI6InNlY2V2ZW50K2p3dCIsImtpZCI6InNpZ3ZlYy1oczM4NCJ9.eyJpc3MiOiJodHRwczovL3N0cy5leGFtcGxlLnRlc3QvcmVhbG1zL2ludGVyb3AiLCJhdWQiOiJodHRwczovL3JlY2VpdmVyLmV4YW1wbGUudGVzdC9zc2YiLCJpYXQiOjE3OTcwMzM2MDAsImp0aSI6InNpZ3ZlYy1IUzM4NC0yIiwic3ViX2lkIjp7ImZvcm1hdCI6ImVtYWlsIiwiZW1haWwiOiJ1c2VyQGV4YW1wbGUudGVzdCJ9LCJldmVudHMiOnsiaHR0cHM6Ly9zY2hlbWFzLm9wZW5pZC5uZXQvc2VjZXZlbnQvY2FlcC9ldmVudC10eXBlL3Nlc3Npb24tcmV2b2tlZCI6eyJldmVudF90aW1lc3RhbXAiOjE3OTcwMzM2MDAsImluaXRpYXRpbmdfZW50aXR5IjoicG9saWN5IiwicmVhc29uX2FkbWluIjp7ImVuIjoiSW50ZXJvcCB0ZXN0IHZlY3RvciJ9fX19.q9zY8ibAkTKcdbAf-PJFfcCV_jhYH3AEoKHkJ-Iw-OkRpsFS2FooAqWcVjYLO1yT",
+  "payload": {
+    "iss": "https://sts.example.test/realms/interop",
+    "aud": "https://receiver.example.test/ssf",
+    "iat": 1797033600,
+    "jti": "sigvec-HS384-2",
+    "sub_id": {
+      "format": "email",
+      "email": "user@example.test"
+    },
+    "events": {
+      "https://schemas.openid.net/secevent/caep/event-type/session-revoked": {
+        "event_timestamp": 1797033600,
+        "initiating_entity": "policy",
+        "reason_admin": {
+          "en": "Interop test vector"
+        }
+      }
+    }
+  },
+  "header": {
+    "alg": "HS384",
+    "typ": "secevent+jwt",
+    "kid": "sigvec-hs384"
+  },
+  "expect": "invalid"
+}

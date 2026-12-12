@@ -1,0 +1,43 @@
+{
+  "alg": "PS256",
+  "variant": null,
+  "description": "RSASSA-PSS SHA-256, MGF1 SHA-256, salt 32, RSA-3072 — NEGATIVE: payload changed (jti) after signing; signature unchanged",
+  "jwks": {
+    "keys": [
+      {
+        "kty": "RSA",
+        "n": "nK8J6sQa8k2GirprZFF0O8P1YtIrTTYw8Dby85CX_beU9G5e_l5MlX47PAeEsJCH00Hbjg_W7TRt5lKSu4om8btvGTBNOb3D7VZD9HFfoDdSIcnjdDDtWMnFe3NpffhRIM3OF3WQBUTt5nIAR5sa3gJXoSX65jEo7po9GmlEGCzLbwOjx6AzCIBZhYUxLLYk-zlAF46oe4lXhje09JpYrXy--LFZ7Y_fuoANmBZXj1jmVUpfkydyNl7kCfVwcvwxpEoL7Lmq4wq7GX5F4xgAHuRZsCkG30og1kv5Dmn4rhadL14CMQBuG-8kpmXr7DEGSxc4cXb-cg_W82XrZYLqb4HjQdrrVXKV6lQQ_c3R3zBqh9BeILIBwUup2Hc_oZYJi49BkU1b6af190z_pNlyFm_9OHQ6wzgY74PTk88QcmqIRBlt2yDPl5SeVMlSmz_RJfyggrTvXwGsFR48kX5fT4aQ-DRx5d7xwaeWXexXEvr31YIVF4WjsbofLrXAO1hr",
+        "e": "AQAB",
+        "kid": "sigvec-ps256",
+        "alg": "PS256",
+        "use": "sig"
+      }
+    ]
+  },
+  "token": "eyJhbGciOiJQUzI1NiIsInR5cCI6InNlY2V2ZW50K2p3dCIsImtpZCI6InNpZ3ZlYy1wczI1NiJ9.eyJpc3MiOiJodHRwczovL3N0cy5leGFtcGxlLnRlc3QvcmVhbG1zL2ludGVyb3AiLCJhdWQiOiJodHRwczovL3JlY2VpdmVyLmV4YW1wbGUudGVzdC9zc2YiLCJpYXQiOjE3OTcwMzM2MDAsImp0aSI6InNpZ3ZlYy1QUzI1Ni03LWFsdGVyZWQiLCJzdWJfaWQiOnsiZm9ybWF0IjoiZW1haWwiLCJlbWFpbCI6InVzZXJAZXhhbXBsZS50ZXN0In0sImV2ZW50cyI6eyJodHRwczovL3NjaGVtYXMub3BlbmlkLm5ldC9zZWNldmVudC9jYWVwL2V2ZW50LXR5cGUvc2Vzc2lvbi1yZXZva2VkIjp7ImV2ZW50X3RpbWVzdGFtcCI6MTc5NzAzMzYwMCwiaW5pdGlhdGluZ19lbnRpdHkiOiJwb2xpY3kiLCJyZWFzb25fYWRtaW4iOnsiZW4iOiJJbnRlcm9wIHRlc3QgdmVjdG9yIn19fX0.ZlhLNSuYul39IvDruhg0nWXim8ZjoD5W9kL9xny5k6GL_cxtPJx7Lxec-6of-evRRE1Cs4A_mdl1AKYHsHhORwff4KZa_Hqem0u0UoWrPvd1qbCg5XubufQpD2VV52tcHLhEXyKI6jmLHefmFORM0psgdLgn1EtYHjrksn042G-xcRJPX9_jfh9l93Ax2FYR-2fPEu33rAdTf0uXoy2bXWKC4kH4nOESH5OLrDTm-O11IMXTSLulSZbpkd8TZ93j7VspxqGwO8ZEkyx3i_hprpJIKNylv0meTWGu4uss6xqOOhvtnk8wECvK0HT0eWCqWLXtC8cOuqQsQe_LCMSn3J5WQIvfszF-VBc_I4gzWM2ir3alrSCamf1TuwPHHLvpeUEGsN9XNFQpn04UHdB-Ck5bgZEGimNva_KuQCFlc4qqoN2HGw7aH422r813Rsm_GI7-CQs8vk0QP2v3E_iqB40xHTVXtxG4CvK4slsuIt3yr2SwAj0_ExclTeV738Ir",
+  "payload": {
+    "iss": "https://sts.example.test/realms/interop",
+    "aud": "https://receiver.example.test/ssf",
+    "iat": 1797033600,
+    "jti": "sigvec-PS256-7-altered",
+    "sub_id": {
+      "format": "email",
+      "email": "user@example.test"
+    },
+    "events": {
+      "https://schemas.openid.net/secevent/caep/event-type/session-revoked": {
+        "event_timestamp": 1797033600,
+        "initiating_entity": "policy",
+        "reason_admin": {
+          "en": "Interop test vector"
+        }
+      }
+    }
+  },
+  "header": {
+    "alg": "PS256",
+    "typ": "secevent+jwt",
+    "kid": "sigvec-ps256"
+  },
+  "expect": "invalid"
+}
