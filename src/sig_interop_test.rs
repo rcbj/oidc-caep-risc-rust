@@ -163,3 +163,40 @@ fn composite_message_representatives_match_the_signer() {
         assert_eq!(built, vector["composite"]["message_representative_hex"].as_str().unwrap(), "{file}");
     }
 }
+
+/// Every row of SPEC.md's at_hash table, against values computed outside this
+/// crate (Python's hashlib) for one access token.
+#[test]
+fn at_hash_uses_the_table_for_every_algorithm() {
+    const TOKEN: &str = "jHkWEdUXMU1BwAsC4vtUsZwnNQnN2xXjQbKgm1ppAk";
+    const SHA256: &str = "eGej1WElLpbEKNkOyrtbtw";
+    const SHA384: &str = "VQYfKXYKicW92911q6eUI4CyfQ4Um4G2";
+    const SHA512: &str = "dKMyKqYKOY7znjyA69iOSdAqQp-EH3Tgu-_cnOQ4a88";
+    const SHAKE256_114: &str = "8JJoAJg7Sm0R_s_ioK4kSJQdAKMpUzx1TkLPsKHASCBoAqMN7QlY5RcAiA3ORQgEBa7PjPNXSngI";
+    let rows: &[(&[&str], &str)] = &[
+        (&["RS256", "PS256", "ES256", "HS256", "ES256K"], SHA256),
+        (&["RS384", "PS384", "ES384", "HS384"], SHA384),
+        (&["RS512", "PS512", "ES512", "HS512"], SHA512),
+        (&["EdDSA"], SHA512),
+        (&["ML-DSA-44"], SHA256),
+        (&["ML-DSA-65"], SHA384),
+        (&["ML-DSA-87"], SHA512),
+        (&["SLH-DSA-SHA2-128s", "SLH-DSA-SHAKE-128s"], SHA256),
+        (&["ML-DSA-44-ES256", "ML-DSA-65-ES256"], SHA256),
+        (&["ML-DSA-65-ES384", "ML-DSA-87-ES384"], SHA384),
+        (&["ML-DSA-44-Ed25519", "ML-DSA-65-Ed25519"], SHA512),
+        (&["ML-DSA-87-Ed448"], SHAKE256_114),
+        (&["something-else"], SHA256),
+    ];
+    let mut covered = Vec::new();
+    for (algs, want) in rows {
+        for alg in *algs {
+            assert_eq!(crate::hash_claim(TOKEN, alg), *want, "{alg}");
+            covered.push(*alg);
+        }
+    }
+    // Every algorithm an ID Token may use has a row.
+    for alg in JWS_ALGORITHMS.iter().chain(ID_TOKEN_HMAC_ALGORITHMS).filter(|alg| **alg != "Ed25519") {
+        assert!(covered.contains(alg), "{alg} has no at_hash row");
+    }
+}
