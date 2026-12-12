@@ -156,13 +156,22 @@ fn candidates<'a>(jwks: &'a [JsonMap], alg: &str, kid: &str) -> Vec<&'a JsonMap>
         .collect()
 }
 
-/// The signature step of `validate_id_token`: HMAC with the client secret's octets, or
+/// The signature step of `validate_id_token`: HMAC with the client secret's octets (at least
+/// the hash's 32/48/64, refused before any MAC is computed), or
 /// a published key of the algorithm's type.
 pub(crate) fn signature_ok(token: &str, alg: &str, jwks: &[JsonMap], secret: &[u8]) -> Result<bool, OidcError> {
     let parts: Vec<&str> = token.split('.').collect();
     let signing = format!("{}.{}", parts[0], parts[1]);
     let sig = b64url_decode(parts[2], "signature").map_err(|err| OidcError::new("signature", format!("the ID token is not a compact JWS: {err}")))?;
     if alg.starts_with("HS") {
+        // RFC 7518 section 3.2: the key must be at least as long as the hash output.
+        let needed = match alg { "HS384" => 48, "HS512" => 64, _ => 32 };
+        if secret.len() < needed {
+            return Err(OidcError::new(
+                "signature",
+                format!("the ID token was refused: the client secret is {} octets; {alg} needs at least {needed} (RFC 7518 section 3.2)", secret.len()),
+            ));
+        }
         return Ok(verify_hmac(secret, alg, signing.as_bytes(), &sig));
     }
     let header = decode_part(token, 0, "header")?;

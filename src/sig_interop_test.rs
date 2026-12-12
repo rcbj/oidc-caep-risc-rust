@@ -200,3 +200,31 @@ fn at_hash_uses_the_table_for_every_algorithm() {
         assert!(covered.contains(alg), "{alg} has no at_hash row");
     }
 }
+
+/// A compact JWS MAC'd with `secret` under HS256/384/512.
+fn hmac_token(alg: &str, secret: &[u8]) -> String {
+    use hmac::{KeyInit, Mac};
+    let signing = format!("{}.{}", b64url_encode(format!(r#"{{"alg":"{alg}","typ":"JWT"}}"#).as_bytes()), b64url_encode(br#"{"sub":"alice"}"#));
+    let mac = match alg {
+        "HS384" => hmac::Hmac::<sha2::Sha384>::new_from_slice(secret).unwrap().chain_update(signing.as_bytes()).finalize().into_bytes().to_vec(),
+        "HS512" => hmac::Hmac::<sha2::Sha512>::new_from_slice(secret).unwrap().chain_update(signing.as_bytes()).finalize().into_bytes().to_vec(),
+        _ => hmac::Hmac::<sha2::Sha256>::new_from_slice(secret).unwrap().chain_update(signing.as_bytes()).finalize().into_bytes().to_vec(),
+    };
+    format!("{signing}.{}", b64url_encode(&mac))
+}
+
+#[test]
+fn an_hmac_secret_one_octet_short_is_refused_and_the_hash_length_verifies() {
+    for (alg, size) in [("HS256", 32usize), ("HS384", 48), ("HS512", 64)] {
+        // Correctly MAC'd under the short secret, so only the length can refuse it.
+        let short = vec![b'k'; size - 1];
+        let err = signature_ok(&hmac_token(alg, &short), alg, &[], &short).unwrap_err();
+        assert_eq!(err.code, "signature", "{alg}");
+        assert!(
+            err.to_string().contains(&format!("the client secret is {} octets; {alg} needs at least {size} (RFC 7518 section 3.2)", size - 1)),
+            "{alg}: {err}"
+        );
+        let exact = vec![b'k'; size];
+        assert!(signature_ok(&hmac_token(alg, &exact), alg, &[], &exact).unwrap(), "{alg}");
+    }
+}
