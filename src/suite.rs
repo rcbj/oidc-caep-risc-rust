@@ -24,7 +24,7 @@ use crate::value::JsonMap;
 use crate::{resolve_config, subject_of, verify_compact_jws, AuthorizeOptions, Event, OidcError, ReceiverOptions, RelyingParty, SignalsReceiver, Transaction, DEFAULT_SCOPES};
 
 const CLIENT: &str = "oidc-caep-risc-rust-demo";
-const SECRET: &str = "test-secret";
+const SECRET: &str = "test-secret-at-least-sixty-four-octets-long-for-hs256-hs384-hs512";
 const SCOPES: &str = "openid profile email offline_access ssf.read ssf.manage";
 
 pub(crate) struct Keys {

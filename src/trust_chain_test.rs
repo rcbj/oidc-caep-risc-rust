@@ -175,7 +175,7 @@ fn save_with_registrar(dir: &Path, port: u16) -> String {
 fn tls_ca_of(dir: &Path, port: u16) -> String {
     let doc = json!({
         "clientId": "oidc-caep-risc-rust-demo",
-        "clientSecret": "test-secret",
+        "clientSecret": "test-secret-at-least-sixty-four-octets-long-for-hs256-hs384-hs512",
         "redirectUri": "http://localhost:3000/callback",
         "metadataUrl": format!("https://127.0.0.1:{port}/.well-known/openid-configuration"),
         "tlsCa": "file:generated/idp-ca.pem",
