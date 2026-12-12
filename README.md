@@ -52,6 +52,15 @@ The same camelCase keys work in a configuration file (`from_file`, `resolve_conf
 - **Composite ML-DSA** (draft-ietf-jose-pq-composite-sigs): `ML-DSA-44-ES256`, `ML-DSA-65-ES256`, `ML-DSA-65-ES384`, `ML-DSA-87-ES384`, `ML-DSA-44-Ed25519`, and from draft -03 `ML-DSA-65-Ed25519` and `ML-DSA-87-Ed448`. Both halves must verify. The ECDSA half takes either draft's encoding: draft -07's `0x04 || x || y` key and DER signature, or draft -03's `x || y` key and `r || s` signature.
 - **HMAC** (`ID_TOKEN_HMAC_ALGORITHMS`): `HS256`, `HS384`, `HS512`, for ID Tokens only, keyed with the client secret, and only when `idTokenSigningAlgs` names them.
 
+`at_hash`, `c_hash` and `s_hash` use the hash iya-sts uses for each `alg`:
+
+- SHA-256: the 256 algorithms, ES256K, ML-DSA-44, SLH-DSA, and ML-DSA-44-ES256 and ML-DSA-65-ES256.
+- SHA-384: the 384 algorithms, ML-DSA-65, and ML-DSA-65-ES384 and ML-DSA-87-ES384.
+- SHA-512: the 512 algorithms, EdDSA on either curve, ML-DSA-87, and the two Ed25519 composites.
+- SHAKE256 with a 114-octet output: ML-DSA-87-Ed448.
+
+The left half of the digest is the claim.
+
 `none` and the RFC 9864 names `Ed448` and `ESP256` are refused (iya-sts uses those names only in COSE). The suite checks every algorithm with iya-sts's interoperability vectors (`src/tests/sig_interop/`, `src/sig_interop_test.rs`), through the SET verifier and the ID Token signature check. Every valid vector must verify and every altered one must fail. Each listed algorithm must also have a vector that verifies. The RustCrypto crates do the cryptography: `rsa`, `p256`, `p384`, `p521`, `k256`, `ed25519-dalek`, `ed448-goldilocks`, `ml-dsa`, `slh-dsa` and `hmac`.
 
 ## DPoP

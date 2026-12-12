@@ -30,14 +30,53 @@ pub fn same_text(left: &str, right: &str) -> bool {
     left.bytes().zip(right.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
-/// The left half of the digest the algorithm names, base64url, no padding.
+/// The hash behind `at_hash`, `c_hash` and `s_hash` for an ID Token's `alg`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClaimHash {
+    Sha256,
+    Sha384,
+    Sha512,
+    /// SHAKE256 with a 114-octet output (ML-DSA-87-Ed448).
+    Shake256x114,
+}
+
+/// An explicit table, never a rule on the digits in the name: no standard names
+/// the hash for the post-quantum and composite algorithms, so this is the one
+/// iya-sts uses (sig-interop-vectors SPEC.md, addendum of 2026-12-12). EdDSA is
+/// SHA-512 on both curves, as iya-sts does. `Ed25519` (which iya-sts never puts
+/// in a JWS) keeps SHA-512, as before.
+pub(crate) fn claim_hash(alg: &str) -> ClaimHash {
+    match alg {
+        "RS256" | "PS256" | "ES256" | "HS256" | "ES256K" => ClaimHash::Sha256,
+        "RS384" | "PS384" | "ES384" | "HS384" => ClaimHash::Sha384,
+        "RS512" | "PS512" | "ES512" | "HS512" => ClaimHash::Sha512,
+        "EdDSA" | "Ed25519" => ClaimHash::Sha512,
+        "ML-DSA-44" => ClaimHash::Sha256,
+        "ML-DSA-65" => ClaimHash::Sha384,
+        "ML-DSA-87" => ClaimHash::Sha512,
+        "SLH-DSA-SHA2-128s" | "SLH-DSA-SHAKE-128s" => ClaimHash::Sha256,
+        "ML-DSA-44-ES256" | "ML-DSA-65-ES256" => ClaimHash::Sha256,
+        "ML-DSA-65-ES384" | "ML-DSA-87-ES384" => ClaimHash::Sha384,
+        "ML-DSA-44-Ed25519" | "ML-DSA-65-Ed25519" => ClaimHash::Sha512,
+        "ML-DSA-87-Ed448" => ClaimHash::Shake256x114,
+        _ => ClaimHash::Sha256,
+    }
+}
+
+/// The left half of the digest the algorithm's table entry names, base64url, no padding.
 pub fn hash_claim(value: &str, alg: &str) -> String {
-    let full: Vec<u8> = if alg == "EdDSA" || alg == "Ed25519" || alg.contains("512") {
-        Sha512::digest(value.as_bytes()).to_vec()
-    } else if alg.contains("384") {
-        Sha384::digest(value.as_bytes()).to_vec()
-    } else {
-        Sha256::digest(value.as_bytes()).to_vec()
+    let full: Vec<u8> = match claim_hash(alg) {
+        ClaimHash::Sha256 => Sha256::digest(value.as_bytes()).to_vec(),
+        ClaimHash::Sha384 => Sha384::digest(value.as_bytes()).to_vec(),
+        ClaimHash::Sha512 => Sha512::digest(value.as_bytes()).to_vec(),
+        ClaimHash::Shake256x114 => {
+            use shake::{ExtendableOutput, Update, XofReader};
+            let mut xof = shake::Shake256::default();
+            xof.update(value.as_bytes());
+            let mut out = vec![0u8; 114];
+            xof.finalize_xof().read(&mut out);
+            out
+        }
     };
     b64url_encode(&full[..full.len() / 2])
 }
