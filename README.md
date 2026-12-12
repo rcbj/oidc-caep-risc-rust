@@ -43,25 +43,49 @@ The same camelCase keys work in a configuration file (`from_file`, `resolve_conf
 
 ## Signature algorithms
 
-`JWS_ALGORITHMS` lists every asymmetric algorithm the crate verifies. ID Tokens (and signed UserInfo) accept any of them that `idTokenSigningAlgs` names. Shared Signals SETs accept all of them:
+`JWS_ALGORITHMS` lists every asymmetric algorithm the crate verifies, and `ID_TOKEN_HMAC_ALGORITHMS` the HMAC ones. Shared Signals SETs accept every asymmetric algorithm. ID Tokens and signed UserInfo accept those that `idTokenSigningAlgs` names and the provider advertises (default `RS256` only).
 
-- **RSA:** `RS256`, `RS384`, `RS512` (PKCS#1 v1.5) and `PS256`, `PS384`, `PS512` (PSS, salt the hash length). Keys under 2048 bits are refused.
-- **ECDSA:** `ES256` (P-256), `ES384` (P-384), `ES512` (P-521) and `ES256K` (secp256k1, RFC 8812). The signature is the fixed-width `r || s`, and the key's `crv` must be the algorithm's curve.
-- **EdDSA** (RFC 8037) on **Ed25519 and Ed448**: the key's `crv` decides the curve. `Ed25519` as an `alg` is accepted too, for an Ed25519 key only.
-- **ML-DSA** (FIPS 204, RFC 9964 `AKP` keys): `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`. **SLH-DSA** (FIPS 205): `SLH-DSA-SHA2-128s`, `SLH-DSA-SHAKE-128s`. Pure, with an empty context. An `AKP` key must carry the token's `alg`.
-- **Composite ML-DSA** (draft-ietf-jose-pq-composite-sigs): `ML-DSA-44-ES256`, `ML-DSA-65-ES256`, `ML-DSA-65-ES384`, `ML-DSA-87-ES384`, `ML-DSA-44-Ed25519`, and from draft -03 `ML-DSA-65-Ed25519` and `ML-DSA-87-Ed448`. Both halves must verify. The ECDSA half takes either draft's encoding: draft -07's `0x04 || x || y` key and DER signature, or draft -03's `x || y` key and `r || s` signature.
-- **HMAC** (`ID_TOKEN_HMAC_ALGORITHMS`): `HS256`, `HS384`, `HS512`, for ID Tokens only, keyed with the client secret, and only when `idTokenSigningAlgs` names them. The client secret must be at least as long as the hash output (RFC 7518 section 3.2): 32 octets for `HS256`, 48 for `HS384`, 64 for `HS512`, counted in the secret's UTF-8 octets. A shorter secret fails the ID Token with a `signature` error naming the minimum, before any MAC is computed. A client registered with a shorter secret must be given a new one by the provider.
+| Algorithm | Kind | Verified on | Notes |
+|---|---|---|---|
+| `RS256` | RSA PKCS#1 v1.5, SHA-256 | SETs, ID Tokens, signed UserInfo | RSA key of 2048 bits or more |
+| `RS384` | RSA PKCS#1 v1.5, SHA-384 | SETs, ID Tokens, signed UserInfo | RSA key of 2048 bits or more |
+| `RS512` | RSA PKCS#1 v1.5, SHA-512 | SETs, ID Tokens, signed UserInfo | RSA key of 2048 bits or more |
+| `PS256` | RSA-PSS, SHA-256 | SETs, ID Tokens, signed UserInfo | salt the hash length; 2048 bits or more |
+| `PS384` | RSA-PSS, SHA-384 | SETs, ID Tokens, signed UserInfo | salt the hash length; 2048 bits or more |
+| `PS512` | RSA-PSS, SHA-512 | SETs, ID Tokens, signed UserInfo | salt the hash length; 2048 bits or more |
+| `ES256` | ECDSA P-256, SHA-256 | SETs, ID Tokens, signed UserInfo | `r \|\| s`; key `crv` `P-256` |
+| `ES384` | ECDSA P-384, SHA-384 | SETs, ID Tokens, signed UserInfo | key `crv` `P-384` |
+| `ES512` | ECDSA P-521, SHA-512 | SETs, ID Tokens, signed UserInfo | key `crv` `P-521` |
+| `ES256K` | ECDSA secp256k1, SHA-256 (RFC 8812) | SETs, ID Tokens, signed UserInfo | key `crv` `secp256k1`; a high `s` is accepted |
+| `EdDSA` | Ed25519 or Ed448 (RFC 8037) | SETs, ID Tokens, signed UserInfo | the key's `crv` decides the curve |
+| `Ed25519` | Ed25519 (RFC 9864) | SETs, ID Tokens, signed UserInfo | an `OKP` key with `crv` `Ed25519` only |
+| `ML-DSA-44` | ML-DSA (FIPS 204) | SETs, ID Tokens, signed UserInfo | `AKP` key whose `alg` is `ML-DSA-44`; pure, empty context |
+| `ML-DSA-65` | ML-DSA (FIPS 204) | SETs, ID Tokens, signed UserInfo | `AKP` key whose `alg` is `ML-DSA-65` |
+| `ML-DSA-87` | ML-DSA (FIPS 204) | SETs, ID Tokens, signed UserInfo | `AKP` key whose `alg` is `ML-DSA-87` |
+| `SLH-DSA-SHA2-128s` | SLH-DSA (FIPS 205) | SETs, ID Tokens, signed UserInfo | `AKP` key bound to the `alg`; pure, empty context |
+| `SLH-DSA-SHAKE-128s` | SLH-DSA (FIPS 205) | SETs, ID Tokens, signed UserInfo | `AKP` key bound to the `alg` |
+| `ML-DSA-44-ES256` | composite ML-DSA + ECDSA | SETs, ID Tokens, signed UserInfo | draft name; -07 and -03 encodings |
+| `ML-DSA-65-ES256` | composite ML-DSA + ECDSA | SETs, ID Tokens, signed UserInfo | draft name; -07 and -03 encodings |
+| `ML-DSA-65-ES384` | composite ML-DSA + ECDSA | SETs, ID Tokens, signed UserInfo | draft name; -07 and -03 encodings |
+| `ML-DSA-87-ES384` | composite ML-DSA + ECDSA | SETs, ID Tokens, signed UserInfo | draft name; -07 and -03 encodings |
+| `ML-DSA-44-Ed25519` | composite ML-DSA + EdDSA | SETs, ID Tokens, signed UserInfo | draft name |
+| `ML-DSA-65-Ed25519` | composite ML-DSA + EdDSA | SETs, ID Tokens, signed UserInfo | draft -03 name |
+| `ML-DSA-87-Ed448` | composite ML-DSA + EdDSA | SETs, ID Tokens, signed UserInfo | draft -03 name |
+| `HS256` | HMAC SHA-256 | ID Tokens only | only when named; client secret at least 32 octets |
+| `HS384` | HMAC SHA-384 | ID Tokens only | only when named; client secret at least 48 octets |
+| `HS512` | HMAC SHA-512 | ID Tokens only | only when named; client secret at least 64 octets |
 
-`at_hash`, `c_hash` and `s_hash` use the hash iya-sts uses for each `alg`:
-
-- SHA-256: the 256 algorithms, ES256K, ML-DSA-44, SLH-DSA, and ML-DSA-44-ES256 and ML-DSA-65-ES256.
-- SHA-384: the 384 algorithms, ML-DSA-65, and ML-DSA-65-ES384 and ML-DSA-87-ES384.
-- SHA-512: the 512 algorithms, EdDSA on either curve, ML-DSA-87, and the two Ed25519 composites.
-- SHAKE256 with a 114-octet output: ML-DSA-87-Ed448.
-
-The left half of the digest is the claim.
-
-`none` and the RFC 9864 names `Ed448` and `ESP256` are refused (iya-sts uses those names only in COSE). The suite checks every algorithm with iya-sts's interoperability vectors (`src/tests/sig_interop/`, `src/sig_interop_test.rs`), through the SET verifier and the ID Token signature check. Every valid vector must verify and every altered one must fail. Each listed algorithm must also have a vector that verifies. The RustCrypto crates do the cryptography: `rsa`, `p256`, `p384`, `p521`, `k256`, `ed25519-dalek`, `ed448-goldilocks`, `ml-dsa`, `slh-dsa` and `hmac`.
+- **Composites** (draft-ietf-jose-pq-composite-sigs): both halves must verify. The ECDSA half takes either draft's encoding: draft -07's `0x04 || x || y` key and DER signature, or draft -03's `x || y` key and `r || s` signature. `ML-DSA-65-Ed25519` and `ML-DSA-87-Ed448` are draft -03 names. `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87` are registered (RFC 9964); the composite names are draft names.
+- **Keys:** chosen from the JWKS by `kid` (any key when the token has none), with `use` `sig` or absent and a matching `alg` if the key names one. The key must fit the algorithm: the EC curve, the `OKP` `crv`, the `AKP` key's `alg`. RSA keys under 2048 bits are refused.
+- **Refused:** `alg` `none`; the RFC 9864 names `Ed448` and `ESP256` (iya-sts uses them only in COSE); `HS256`/`HS384`/`HS512` on SETs, and on ID Tokens unless `idTokenSigningAlgs` names them.
+- **HMAC client secret:** the key is the client secret's UTF-8 octets, which must be at least as long as the hash output (RFC 7518 section 3.2): 32 octets for `HS256`, 48 for `HS384`, 64 for `HS512`. A shorter secret fails the ID Token with a `signature` error naming the minimum, before any MAC is computed. A client registered with a shorter secret needs a new one from the provider.
+- **`at_hash`, `c_hash` and `s_hash`** use the hash iya-sts uses for each `alg` (the left half of the digest is the claim):
+  - SHA-256: `RS256`, `PS256`, `ES256`, `HS256`, `ES256K`, `ML-DSA-44`, `SLH-DSA-SHA2-128s`, `SLH-DSA-SHAKE-128s`, `ML-DSA-44-ES256`, `ML-DSA-65-ES256`.
+  - SHA-384: `RS384`, `PS384`, `ES384`, `HS384`, `ML-DSA-65`, `ML-DSA-65-ES384`, `ML-DSA-87-ES384`.
+  - SHA-512: `RS512`, `PS512`, `ES512`, `HS512`, `EdDSA` (either curve), `Ed25519`, `ML-DSA-87`, `ML-DSA-44-Ed25519`, `ML-DSA-65-Ed25519`.
+  - SHAKE256 with a 114-octet output: `ML-DSA-87-Ed448`.
+- **Runtime:** pure Rust, RustCrypto crates (MIT OR Apache-2.0) as locked in `Cargo.lock`: `rsa` 0.10.0, `p256`/`p384`/`p521`/`k256` 0.14.0, `ed448-goldilocks` 0.14.0-pre.15 (a pre-release, the only Ed448 crate on the `signature` 3 generation), `ml-dsa` 0.1.3, `slh-dsa` 0.2.0, `hmac` 0.13.0, `sha2` 0.11.3, `shake` 0.1.0; and `ed25519-dalek` 3.0.0 (BSD-3-Clause). No system crypto library. Rust edition 2021, built and tested on current stable Rust (`rust:1`).
+- **Interop:** every algorithm is checked against vectors produced by iya-sts's own signer (`src/tests/sig_interop/`, data only) in `src/sig_interop_test.rs`, through the SET verifier and the ID Token signature check: every valid vector must verify and every altered one must fail. `every_listed_algorithm_has_a_vector_that_verifies` fails if an algorithm on `JWS_ALGORITHMS` or `ID_TOKEN_HMAC_ALGORITHMS` has no passing vector.
 
 ## DPoP
 
