@@ -1,0 +1,43 @@
+{
+  "alg": "RS512",
+  "variant": null,
+  "description": "RSASSA-PKCS1-v1_5 SHA-512, RSA-3072 — NEGATIVE: verified against a different key of the same algorithm under the same kid",
+  "jwks": {
+    "keys": [
+      {
+        "kty": "RSA",
+        "n": "6DX3JsnBPgoGs8MtOFo0IMNFrlxxJXVeDTog7yaQjC0dgHOkIKPHXu650523E24gNcvR5fNybLGiE5Bi4ztGYMsoGFCAhmGltnNewyhiboowezUr3UbWmJRf90fQ64ZNdRI0aaHZb5nf7tyjnbiqrua0tcQD07y2mO3EkFCkW3a_LV8aPzBzp9OTYUvigkHjtWhLn6bFn25GL6xkoNxjjucILFWLaIBNE3ZMc4g9fNq1ukgV796rg3QMsksBfmDWiPse8ndFrJldtNEYSNgVJteQiXX-K7ehV9IsOc55CzzQxBt77e00WrF6L2wEnwK3pYjmgE7V7vNoH-Bsy8ytPvB4RtKLCr4FWOuioOuJkRqmnsHfAgn1W2Go0VZUG1pF2buafbetZhagZbu4uQJXunQVjTu_grzqptFlGSz-GDHsOCW8aSPpHWqxKtFC_2qoyTarvSehMJvdNm-AXLrzliSNNNeknO447ZqwRq5srlRU47m1Gyil6WDkSvZTSvip",
+        "e": "AQAB",
+        "kid": "sigvec-rs512",
+        "alg": "RS512",
+        "use": "sig"
+      }
+    ]
+  },
+  "token": "eyJhbGciOiJSUzUxMiIsInR5cCI6InNlY2V2ZW50K2p3dCIsImtpZCI6InNpZ3ZlYy1yczUxMiJ9.eyJpc3MiOiJodHRwczovL3N0cy5leGFtcGxlLnRlc3QvcmVhbG1zL2ludGVyb3AiLCJhdWQiOiJodHRwczovL3JlY2VpdmVyLmV4YW1wbGUudGVzdC9zc2YiLCJpYXQiOjE3OTcwMzM2MDAsImp0aSI6InNpZ3ZlYy1SUzUxMi02Iiwic3ViX2lkIjp7ImZvcm1hdCI6ImVtYWlsIiwiZW1haWwiOiJ1c2VyQGV4YW1wbGUudGVzdCJ9LCJldmVudHMiOnsiaHR0cHM6Ly9zY2hlbWFzLm9wZW5pZC5uZXQvc2VjZXZlbnQvY2FlcC9ldmVudC10eXBlL3Nlc3Npb24tcmV2b2tlZCI6eyJldmVudF90aW1lc3RhbXAiOjE3OTcwMzM2MDAsImluaXRpYXRpbmdfZW50aXR5IjoicG9saWN5IiwicmVhc29uX2FkbWluIjp7ImVuIjoiSW50ZXJvcCB0ZXN0IHZlY3RvciJ9fX19.A_HFC4g3JbptwqTSoWZv4Da-cLJ7mjt2A5LVKZxCPZqRGmQdGtRYZ_01fLiiZeh4IAoYG9N81Iz5bFDCmaG6b6YFRCnca6iO_-iIW770olzJ73CWHPgehhSF0_lP0CMXqFC8mJiJv8HqQdFS9FmhbT0wBpcFmzqIZUlBGkwiFv62hF-VY9l1hz2iGcwCP865HkIvoC8I-xcRd7bvJpcoTlsECo2NyOKzu8zw3Pi6tatTytCekp_ZzheTNIPtQqg85bjTsctuM_ofmWpdzBioj-FDSXSZ_XA6bgPWKAtlmlWamR2abxi3N2iaiV0ynI4sil8V9hyvWj58l86mkbAYZ2i_08dDTGoA8iluaWNTIYV7IJ8cz7yrvkcvmPlNPG1w1KZJPslyr_RP6WzU0Wu0sgfcXsCrM_C0BuEADodqLdP1078plucvqaRXdRNNMTHwJTFM50QFf4JcvBtgCHVJcEGjP0Sdmb4-eH-r6Vo-c8gg0nt9Tr1LJ2ZPUZ652bd_",
+  "payload": {
+    "iss": "https://sts.example.test/realms/interop",
+    "aud": "https://receiver.example.test/ssf",
+    "iat": 1797033600,
+    "jti": "sigvec-RS512-6",
+    "sub_id": {
+      "format": "email",
+      "email": "user@example.test"
+    },
+    "events": {
+      "https://schemas.openid.net/secevent/caep/event-type/session-revoked": {
+        "event_timestamp": 1797033600,
+        "initiating_entity": "policy",
+        "reason_admin": {
+          "en": "Interop test vector"
+        }
+      }
+    }
+  },
+  "header": {
+    "alg": "RS512",
+    "typ": "secevent+jwt",
+    "kid": "sigvec-rs512"
+  },
+  "expect": "invalid"
+}

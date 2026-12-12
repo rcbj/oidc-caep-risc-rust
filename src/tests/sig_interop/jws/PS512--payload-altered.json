@@ -1,0 +1,43 @@
+{
+  "alg": "PS512",
+  "variant": null,
+  "description": "RSASSA-PSS SHA-512, MGF1 SHA-512, salt 64, RSA-3072 — NEGATIVE: payload changed (jti) after signing; signature unchanged",
+  "jwks": {
+    "keys": [
+      {
+        "kty": "RSA",
+        "n": "vWbvJvJPLsZtCht3E-ffpUzb45M0zc6latjqbPnH6lKx5TT7jMs1kx-wLHNcAJyIw33UqeayXuQnD58Hqpdu4bZIrRCqZPy8mff85EHQUlgqfC3eV_cTuoLw3PSACmz0PikbdyLWF569KucJW2MJLMTRQyaHM_QJ72RjaVlEVunvvwg17DzeD2Jt6d-NLiIVKt8imEOsj7iJikinm96XNwTAn0qL0xOT2OI6jHFsNcSUadx5Jwz5z5KjK4_Ki6B31Ui6X0PbzkuBKsjMdGWihzXoid75UoY7lWgNYRhvy-YWcZ2oBJO949haPUNgE04n6g8QSJuEDjCsap5f2FNNTtTAKZ4y5J1rpZAAEQNAAlcCyNVgmk4DZ-2xXfjv8Bej9cwPQU5COabkYIVVJcAIIpjRQk3n2YZUtb_Bdgv-HoOkWdg9R6Nk5-KMqVYEDOlibTQHIkqd30gLYhfVie-Kbh0IxrlX-GdbgTHhEJ8V7D9RDskk5P31fwZplkE-MNKX",
+        "e": "AQAB",
+        "kid": "sigvec-ps512",
+        "alg": "PS512",
+        "use": "sig"
+      }
+    ]
+  },
+  "token": "eyJhbGciOiJQUzUxMiIsInR5cCI6InNlY2V2ZW50K2p3dCIsImtpZCI6InNpZ3ZlYy1wczUxMiJ9.eyJpc3MiOiJodHRwczovL3N0cy5leGFtcGxlLnRlc3QvcmVhbG1zL2ludGVyb3AiLCJhdWQiOiJodHRwczovL3JlY2VpdmVyLmV4YW1wbGUudGVzdC9zc2YiLCJpYXQiOjE3OTcwMzM2MDAsImp0aSI6InNpZ3ZlYy1QUzUxMi05LWFsdGVyZWQiLCJzdWJfaWQiOnsiZm9ybWF0IjoiZW1haWwiLCJlbWFpbCI6InVzZXJAZXhhbXBsZS50ZXN0In0sImV2ZW50cyI6eyJodHRwczovL3NjaGVtYXMub3BlbmlkLm5ldC9zZWNldmVudC9jYWVwL2V2ZW50LXR5cGUvc2Vzc2lvbi1yZXZva2VkIjp7ImV2ZW50X3RpbWVzdGFtcCI6MTc5NzAzMzYwMCwiaW5pdGlhdGluZ19lbnRpdHkiOiJwb2xpY3kiLCJyZWFzb25fYWRtaW4iOnsiZW4iOiJJbnRlcm9wIHRlc3QgdmVjdG9yIn19fX0.npsmde0b_sFURhFgS52StFxVcfIM8ENnrWTWW1O0zp2Ise330XdZAXiT4b7nHa7rglTFpVJVAi4OdKMelOrk3q5NYVhj9zI6vmNYDMn7_a6wAKHYQBYiz5tnj23P7bnFPJhLQwvcjYsIVHGamzNuiAG4BCfBrOf3yFpmnhzbJ7JL20_CEN-kaSP7_IQ6W4jFdf879kySh7-tZyZ9cRDpdIGw0tijWb2bRMhb-nAPOTzzNeAscC9Q_3Lkzn8k3sxnZzenoojEZVxX69SzVHyckIC_RaRL2jxOf9_UxqffzPWFdTpSOP861tXpoU_yqQ0uLLEz8HWTmH9CdxsB96H4Uw7H0QAfv3bnuXTs8jNxierqt9xw-7SHjMtWh5l2stVeot7TVfB92UZk05LE8ys8tyDAukRTKqfqS0_XmEALJv8esOX2AQ-r20RTLwKhTj2vjDplG8VexB2sYelDNM9EyGlB1bFc3n2LUhpOQGR736dL6PRvh2CpgKd6eYWpYqwG",
+  "payload": {
+    "iss": "https://sts.example.test/realms/interop",
+    "aud": "https://receiver.example.test/ssf",
+    "iat": 1797033600,
+    "jti": "sigvec-PS512-9-altered",
+    "sub_id": {
+      "format": "email",
+      "email": "user@example.test"
+    },
+    "events": {
+      "https://schemas.openid.net/secevent/caep/event-type/session-revoked": {
+        "event_timestamp": 1797033600,
+        "initiating_entity": "policy",
+        "reason_admin": {
+          "en": "Interop test vector"
+        }
+      }
+    }
+  },
+  "header": {
+    "alg": "PS512",
+    "typ": "secevent+jwt",
+    "kid": "sigvec-ps512"
+  },
+  "expect": "invalid"
+}

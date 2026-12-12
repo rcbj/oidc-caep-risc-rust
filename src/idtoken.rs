@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256, Sha384, Sha512};
 use crate::b64::{b64url_decode, b64url_encode};
 use crate::error::OidcError;
 use crate::http::send;
-use crate::keys::{kty_for, public_key_from_jwk, verify_hmac, verify_signature};
+use crate::keys::{kty_for, verify_hmac, verify_signature};
 use crate::value::{as_f64, as_map_owned, contains_str, map_str, sprint, JsonMap};
 
 const NOT_ID: &[&str] = &[
@@ -117,12 +117,14 @@ fn candidates<'a>(jwks: &'a [JsonMap], alg: &str, kid: &str) -> Vec<&'a JsonMap>
         .collect()
 }
 
-fn signature_ok(token: &str, alg: &str, jwks: &[JsonMap], secret: &str) -> Result<bool, OidcError> {
+/// The signature step of `validate_id_token`: HMAC with the client secret's octets, or
+/// a published key of the algorithm's type.
+pub(crate) fn signature_ok(token: &str, alg: &str, jwks: &[JsonMap], secret: &[u8]) -> Result<bool, OidcError> {
     let parts: Vec<&str> = token.split('.').collect();
     let signing = format!("{}.{}", parts[0], parts[1]);
     let sig = b64url_decode(parts[2], "signature").map_err(|err| OidcError::new("signature", format!("the ID token is not a compact JWS: {err}")))?;
     if alg.starts_with("HS") {
-        return Ok(verify_hmac(secret.as_bytes(), alg, signing.as_bytes(), &sig));
+        return Ok(verify_hmac(secret, alg, signing.as_bytes(), &sig));
     }
     let header = decode_part(token, 0, "header")?;
     let kid = header.get("kid").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -131,10 +133,7 @@ fn signature_ok(token: &str, alg: &str, jwks: &[JsonMap], secret: &str) -> Resul
         return Err(OidcError::new("signature", "signature verification failed: no applicable key"));
     }
     for jwk in keys {
-        let Ok(key) = public_key_from_jwk(jwk) else {
-            continue;
-        };
-        if verify_signature(&key, alg, signing.as_bytes(), &sig) {
+        if verify_signature(jwk, alg, signing.as_bytes(), &sig) {
             return Ok(true);
         }
     }
@@ -186,7 +185,7 @@ pub fn validate_id_token(token: &str, checks: &TokenChecks) -> Result<JsonMap, O
         return Err(OidcError::new("config", format!("{alg} ID tokens need the client secret")));
     }
     let payload = decode_part(token, 1, "payload")?;
-    let ok = signature_ok(token, &alg, &checks.jwks, &checks.client_secret)?;
+    let ok = signature_ok(token, &alg, &checks.jwks, checks.client_secret.as_bytes())?;
     if !ok {
         return Err(OidcError::new("signature", "the ID token was refused: signature verification failed"));
     }

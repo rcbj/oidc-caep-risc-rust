@@ -15,6 +15,12 @@ categories = ["authentication"]
 [dependencies]
 base64 = "0.23"
 ed25519-dalek = "3"
+# Ed448, ES256K, ML-DSA, SLH-DSA and the composites (src/sigalg.rs). ed448-goldilocks
+# is the only Ed448 implementation on the signature 3 / RustCrypto 0.14 generation and
+# is a pre-release, so it is pinned exactly.
+ed448-goldilocks = { version = "=0.14.0-pre.15", features = ["signing"] }
+k256 = { version = "0.14", features = ["ecdsa"] }
+ml-dsa = "0.1.3"
 hmac = "0.13"
 native-tls = "0.2"
 p256 = { version = "0.14", features = ["ecdsa", "pem", "getrandom"] }
@@ -24,7 +30,9 @@ rand = "0.10"
 rsa = { version = "0.10", features = ["pkcs1v15"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
+shake = "0.1"
 signature = "3"
+slh-dsa = "0.2.0"
 tiny_http = "0.12"
 tokio = { version = "1", features = ["rt"], optional = true }
 ureq = { version = "2.12", default-features = false, features = ["tls", "native-tls"] }

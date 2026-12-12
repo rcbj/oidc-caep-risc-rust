@@ -13,7 +13,7 @@ use crate::discovery::well_known_urls;
 use crate::error::OidcError;
 use crate::http::send;
 use crate::rp::RelyingParty;
-use crate::keys::{kty_for, public_key_from_jwk, verify_signature, SUPPORTED_JWS};
+use crate::keys::{kty_for, verify_signature, SUPPORTED_JWS};
 use crate::value::{as_f64, as_map, as_map_owned, as_string_list, clip, contains_str, is_exact_true, json_compact, map_str, sprint, JsonMap};
 
 const POLL_METHOD: &str = "urn:ietf:rfc:8936";
@@ -199,8 +199,7 @@ pub fn verify_compact_jws(token: &str, keys: &[JsonMap]) -> Result<(JsonMap, Jso
     let signature = b64url_decode(parts[2], "signature").map_err(|err| OidcError::new("signature", format!("the SET's signature is not base64url: {err}")))?;
     let data = format!("{}.{}", parts[0], parts[1]);
     for jwk in matched {
-        let key = public_key_from_jwk(jwk)?;
-        if verify_signature(&key, &alg, data.as_bytes(), &signature) {
+        if verify_signature(jwk, &alg, data.as_bytes(), &signature) {
             return Ok((header, payload));
         }
     }

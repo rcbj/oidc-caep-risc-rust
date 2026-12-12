@@ -1,0 +1,44 @@
+{
+  "alg": "ES256",
+  "variant": null,
+  "description": "ECDSA P-256 SHA-256, R||S 64 octets — NEGATIVE: verified against a different key of the same algorithm under the same kid",
+  "jwks": {
+    "keys": [
+      {
+        "kty": "EC",
+        "x": "KNE3kKtlKSLLiz7NJBKVqbp0TpogiIro9Gbh7p1qNlA",
+        "y": "r5T2w7VoFGkcbcKEBrxGWgQ4-iff6FY9yMUa1RFmFfY",
+        "crv": "P-256",
+        "kid": "sigvec-es256",
+        "alg": "ES256",
+        "use": "sig"
+      }
+    ]
+  },
+  "token": "eyJhbGciOiJFUzI1NiIsInR5cCI6InNlY2V2ZW50K2p3dCIsImtpZCI6InNpZ3ZlYy1lczI1NiJ9.eyJpc3MiOiJodHRwczovL3N0cy5leGFtcGxlLnRlc3QvcmVhbG1zL2ludGVyb3AiLCJhdWQiOiJodHRwczovL3JlY2VpdmVyLmV4YW1wbGUudGVzdC9zc2YiLCJpYXQiOjE3OTcwMzM2MDAsImp0aSI6InNpZ3ZlYy1FUzI1Ni0xMCIsInN1Yl9pZCI6eyJmb3JtYXQiOiJlbWFpbCIsImVtYWlsIjoidXNlckBleGFtcGxlLnRlc3QifSwiZXZlbnRzIjp7Imh0dHBzOi8vc2NoZW1hcy5vcGVuaWQubmV0L3NlY2V2ZW50L2NhZXAvZXZlbnQtdHlwZS9zZXNzaW9uLXJldm9rZWQiOnsiZXZlbnRfdGltZXN0YW1wIjoxNzk3MDMzNjAwLCJpbml0aWF0aW5nX2VudGl0eSI6InBvbGljeSIsInJlYXNvbl9hZG1pbiI6eyJlbiI6IkludGVyb3AgdGVzdCB2ZWN0b3IifX19fQ.XF9SDDuMFnUdjkfTShyrUudhXZRkZoS8ShC0Vz0c7BRTgs-xPSWRQfp0E1Pl_L-pnNQcGRk6CgeWB_Fr-v6t8g",
+  "payload": {
+    "iss": "https://sts.example.test/realms/interop",
+    "aud": "https://receiver.example.test/ssf",
+    "iat": 1797033600,
+    "jti": "sigvec-ES256-10",
+    "sub_id": {
+      "format": "email",
+      "email": "user@example.test"
+    },
+    "events": {
+      "https://schemas.openid.net/secevent/caep/event-type/session-revoked": {
+        "event_timestamp": 1797033600,
+        "initiating_entity": "policy",
+        "reason_admin": {
+          "en": "Interop test vector"
+        }
+      }
+    }
+  },
+  "header": {
+    "alg": "ES256",
+    "typ": "secevent+jwt",
+    "kid": "sigvec-es256"
+  },
+  "expect": "invalid"
+}

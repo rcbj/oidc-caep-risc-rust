@@ -1,0 +1,42 @@
+{
+  "alg": "HS384",
+  "variant": null,
+  "description": "HMAC SHA-384 with a 64-octet client secret — NEGATIVE: payload changed (jti) after signing; signature unchanged",
+  "jwks": {
+    "keys": [
+      {
+        "kty": "oct",
+        "kid": "sigvec-hs384",
+        "alg": "HS384",
+        "use": "sig",
+        "k": "MycdeUuM3pHM8z7gTSTxRafFHXVF0j3Uu8SaDZU-qhvpjPj4Nb-cSD3SHKBmGIohR62kgtHg3AXygLklWZHoeg"
+      }
+    ]
+  },
+  "token": "eyJhbGciOiJIUzM4NCIsInR5cCI6InNlY2V2ZW50K2p3dCIsImtpZCI6InNpZ3ZlYy1oczM4NCJ9.eyJpc3MiOiJodHRwczovL3N0cy5leGFtcGxlLnRlc3QvcmVhbG1zL2ludGVyb3AiLCJhdWQiOiJodHRwczovL3JlY2VpdmVyLmV4YW1wbGUudGVzdC9zc2YiLCJpYXQiOjE3OTcwMzM2MDAsImp0aSI6InNpZ3ZlYy1IUzM4NC0yLWFsdGVyZWQiLCJzdWJfaWQiOnsiZm9ybWF0IjoiZW1haWwiLCJlbWFpbCI6InVzZXJAZXhhbXBsZS50ZXN0In0sImV2ZW50cyI6eyJodHRwczovL3NjaGVtYXMub3BlbmlkLm5ldC9zZWNldmVudC9jYWVwL2V2ZW50LXR5cGUvc2Vzc2lvbi1yZXZva2VkIjp7ImV2ZW50X3RpbWVzdGFtcCI6MTc5NzAzMzYwMCwiaW5pdGlhdGluZ19lbnRpdHkiOiJwb2xpY3kiLCJyZWFzb25fYWRtaW4iOnsiZW4iOiJJbnRlcm9wIHRlc3QgdmVjdG9yIn19fX0.q9zY8ibAkTKcdbAf-PJFfcCV_jhYH3AEoaHkJ-Iw-OkRpsFS2FooAqWcVjYLO1yT",
+  "payload": {
+    "iss": "https://sts.example.test/realms/interop",
+    "aud": "https://receiver.example.test/ssf",
+    "iat": 1797033600,
+    "jti": "sigvec-HS384-2-altered",
+    "sub_id": {
+      "format": "email",
+      "email": "user@example.test"
+    },
+    "events": {
+      "https://schemas.openid.net/secevent/caep/event-type/session-revoked": {
+        "event_timestamp": 1797033600,
+        "initiating_entity": "policy",
+        "reason_admin": {
+          "en": "Interop test vector"
+        }
+      }
+    }
+  },
+  "header": {
+    "alg": "HS384",
+    "typ": "secevent+jwt",
+    "kid": "sigvec-hs384"
+  },
+  "expect": "invalid"
+}

@@ -1,6 +1,6 @@
 # oidc-caep-risc-rust
 
-A confidential OpenID Connect relying party for a traditional Rust application, and a CAEP and RISC receiver on one Shared Signals poll stream. Authorization Code with PKCE (S256) is required. Client authentication is `client_secret_basic`, `client_secret_post`, or `private_key_jwt`. A public client (`tokenEndpointAuthMethod` `"none"`) is refused. ID tokens are accepted only in `RS256` by default. The crate verifies `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384`, `ES512`, `EdDSA` (Ed25519), and HMAC when the application names it; Shared Signals SETs are verified in every asymmetric algorithm of that list. DPoP (RFC 9449) is used whenever the provider offers it.
+A confidential OpenID Connect relying party for a traditional Rust application, and a CAEP and RISC receiver on one Shared Signals poll stream. Authorization Code with PKCE (S256) is required. Client authentication is `client_secret_basic`, `client_secret_post`, or `private_key_jwt`. A public client (`tokenEndpointAuthMethod` `"none"`) is refused. ID tokens are accepted only in `RS256` by default. The crate verifies every algorithm iya-sts signs with (see [Signature algorithms](#signature-algorithms)), and HMAC when the application names it. Shared Signals SETs are verified in every asymmetric algorithm of that list. DPoP (RFC 9449) is used whenever the provider offers it.
 
 JSON configuration keys match the Python library `oidc-caep-risc`. `signals` omitted or `true` keeps CAEP and RISC on. `signals: false` does not start the receiver, does not require transmitter metadata, and drops `ssf.read` and `ssf.manage` from the scope list after the default scopes are applied. `DEFAULT_SCOPES` still names those two scopes. The shipped demo leaves `signals` on (the key is omitted).
 
@@ -31,7 +31,7 @@ The same camelCase keys work in a configuration file (`from_file`, `resolve_conf
 | `par` | `auto` | `auto` pushes when the provider has a PAR endpoint, and always when it sets `require_pushed_authorization_requests`. `always` fails at creation without an endpoint. `never` fails at creation when the provider requires PAR. |
 | `dpop` | `auto` | `auto` uses DPoP when the provider lists `ES256` in `dpop_signing_alg_values_supported`. `always` fails at creation otherwise. `never` sends no proofs. |
 | `dpopKey` | none | A P-256 private key in PEM (inline, `file:`, `env:`, or a path), for several processes sharing one DPoP key. Without it the key is generated at creation and held in memory only. |
-| `idTokenSigningAlgs` | `["RS256"]` | The ID token algorithms accepted, intersected with what the provider advertises; creation fails when nothing is left. `none` is never accepted; `HS256`/`HS384`/`HS512` only when named here. |
+| `idTokenSigningAlgs` | `["RS256"]` | The ID token algorithms accepted, intersected with what the provider advertises; creation fails when nothing is left. Any of [Signature algorithms](#signature-algorithms). `none` is never accepted; `HS256`/`HS384`/`HS512` only when named here. |
 | `idTokenSignedResponseAlg` | none | Pins one algorithm; the provider must advertise it. |
 | `requireIdTokenTypAndAtHash` | `true` | The ID token header must carry `typ` `JWT` or `application/jwt` (any case), and an ID token issued with an access token must carry a matching `at_hash`. `false` checks each only when present. |
 | `acrValues` | none | A string or a list. Sent as `acr_values`; the ID token from the code exchange must carry an `acr` that is one of them. `AuthorizeOptions::acr_values` replaces it per request. The refresh path does not re-check `acr`. |
@@ -40,6 +40,19 @@ The same camelCase keys work in a configuration file (`from_file`, `resolve_conf
 | `sessionMaxEntries` | `10000` | The most sign-ins the default session store (`MemorySessionStore`) keeps. Past it, a new session drops the oldest-written one. A whole number, 1 or more. |
 | `sessionTtlSec` | `86400` | How long the default store keeps a sign-in after it was last written (sign-in or refresh). `0`: until removed or evicted. An expired entry is never answered. |
 | `redirectUri`, `postLogoutRedirectUri` | | https, or http on `localhost`, `127.0.0.1` or `[::1]`. `allowInsecure` does not relax this (it lets a development provider's own endpoints use http). A per-request `AuthorizeOptions::redirect_uri` is held to the same rule. |
+
+## Signature algorithms
+
+`JWS_ALGORITHMS` lists every asymmetric algorithm the crate verifies. ID Tokens (and signed UserInfo) accept any of them that `idTokenSigningAlgs` names. Shared Signals SETs accept all of them:
+
+- **RSA:** `RS256`, `RS384`, `RS512` (PKCS#1 v1.5) and `PS256`, `PS384`, `PS512` (PSS, salt the hash length). Keys under 2048 bits are refused.
+- **ECDSA:** `ES256` (P-256), `ES384` (P-384), `ES512` (P-521) and `ES256K` (secp256k1, RFC 8812). The signature is the fixed-width `r || s`, and the key's `crv` must be the algorithm's curve.
+- **EdDSA** (RFC 8037) on **Ed25519 and Ed448**: the key's `crv` decides the curve. `Ed25519` as an `alg` is accepted too, for an Ed25519 key only.
+- **ML-DSA** (FIPS 204, RFC 9964 `AKP` keys): `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`. **SLH-DSA** (FIPS 205): `SLH-DSA-SHA2-128s`, `SLH-DSA-SHAKE-128s`. Pure, with an empty context. An `AKP` key must carry the token's `alg`.
+- **Composite ML-DSA** (draft-ietf-jose-pq-composite-sigs): `ML-DSA-44-ES256`, `ML-DSA-65-ES256`, `ML-DSA-65-ES384`, `ML-DSA-87-ES384`, `ML-DSA-44-Ed25519`, and from draft -03 `ML-DSA-65-Ed25519` and `ML-DSA-87-Ed448`. Both halves must verify. The ECDSA half takes either draft's encoding: draft -07's `0x04 || x || y` key and DER signature, or draft -03's `x || y` key and `r || s` signature.
+- **HMAC** (`ID_TOKEN_HMAC_ALGORITHMS`): `HS256`, `HS384`, `HS512`, for ID Tokens only, keyed with the client secret, and only when `idTokenSigningAlgs` names them.
+
+`none` and the RFC 9864 names `Ed448` and `ESP256` are refused (iya-sts uses those names only in COSE). The suite checks every algorithm with iya-sts's interoperability vectors (`src/tests/sig_interop/`, `src/sig_interop_test.rs`), through the SET verifier and the ID Token signature check. Every valid vector must verify and every altered one must fail. Each listed algorithm must also have a vector that verifies. The RustCrypto crates do the cryptography: `rsa`, `p256`, `p384`, `p521`, `k256`, `ed25519-dalek`, `ed448-goldilocks`, `ml-dsa`, `slh-dsa` and `hmac`.
 
 ## DPoP
 
