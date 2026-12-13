@@ -1,0 +1,44 @@
+{
+  "alg": "RSA-OAEP-256",
+  "enc": "A128CBC-HS256",
+  "description": "RSA-OAEP-256, RSA-3072, enc A128CBC-HS256",
+  "recipient_public_jwk": {
+    "kty": "RSA",
+    "n": "1d8Hc-TjkroIOwX_YFzOkDj7dBlreccWO0Hb2lSaUyeUurU6IrDnxU7kxUSCmRB7LGaQxeaXiPSnCMxrCgvt4ctr0cFCZALl7WEbrZ6Q5DG_YBy8JfjzgKqn-j3hZy42SMJTbRc_keXAdlass-fosHnGdp1hqryn6_wyIp3r0xUwJOhWLFg-O2kMyo1ySAVc7qrnb9L9cMXrgtmA_p-2Nl2Zd41PRG4n8mT7BNk3EuCBzNW9shMuvVjaVfgf-by_gPipIG-KpDPj2wZLHBV6qMJrcEU9Fq_tLt3bwhOzrhQ-DD9lrYIQI80KeMiaLOG3BM6npPfwFDqDG0z1celjtJI-pCMX5HHe8JK56YtHYVihtnCXTDZjfkG0vpodFGi3TVSn5CQHwJqm4teDgMJSMndL_q0WKTUNJL8-Xac9IhhT0RWi5vwAp9jx-aUAVB-xl3TQdnrLXzJ_Be8M_CCUntwXm8q3-NWMoCJQ_6KTq5OmJB-C5I3ctAYix5cKVN5b",
+    "e": "AQAB",
+    "use": "enc",
+    "kid": "client-enc-rsa"
+  },
+  "recipient_private_jwk": {
+    "kty": "RSA",
+    "n": "1d8Hc-TjkroIOwX_YFzOkDj7dBlreccWO0Hb2lSaUyeUurU6IrDnxU7kxUSCmRB7LGaQxeaXiPSnCMxrCgvt4ctr0cFCZALl7WEbrZ6Q5DG_YBy8JfjzgKqn-j3hZy42SMJTbRc_keXAdlass-fosHnGdp1hqryn6_wyIp3r0xUwJOhWLFg-O2kMyo1ySAVc7qrnb9L9cMXrgtmA_p-2Nl2Zd41PRG4n8mT7BNk3EuCBzNW9shMuvVjaVfgf-by_gPipIG-KpDPj2wZLHBV6qMJrcEU9Fq_tLt3bwhOzrhQ-DD9lrYIQI80KeMiaLOG3BM6npPfwFDqDG0z1celjtJI-pCMX5HHe8JK56YtHYVihtnCXTDZjfkG0vpodFGi3TVSn5CQHwJqm4teDgMJSMndL_q0WKTUNJL8-Xac9IhhT0RWi5vwAp9jx-aUAVB-xl3TQdnrLXzJ_Be8M_CCUntwXm8q3-NWMoCJQ_6KTq5OmJB-C5I3ctAYix5cKVN5b",
+    "e": "AQAB",
+    "d": "CP0rQIU9xWR5RRXO8ntkGS6z7uDEoiUqe4oclfQZWmZe-2vzihK6YxIaTmo_PPSy4J5c9lxnQRPbU2TYGN-Ae42Dthiz1CVFCbGbqrPv7g9jNkRu6f-pKF7D2aIxL5eDI5K7U-n2u4iXCsJA1vznzEcJ_uFFghoUyrfaWZcemswYrmxvdsSstO2I4piIVZuYGNXpDUumaE-BQwomQE1xKJ7NfPdc_gjNOARjgoQoquvxuKzBINNqkv3Bi3x2x5XVuQIUsH354GA3S7U5NrC4cTGGddqn8cjjwj1FChCZVJ30ybMZF2yvlD1rGY54IENK10PdX1XjRvGN_q6MgfktTDxdKXsTvvYiDBcojGN2WCJpw_SmCYiKbUA6WjCLfVZzMKoN6XM3dkdH3Ob0W2pyyqUj4I3HxEnpBOxejSWaOr1uPuTarJWJ4erXXUlYWWB8P5c-qI6tE-SCAfKb8wWdXBVqxw1IeNFOHjMfl_LB4T019Ez4pCHItkVcreHjOP6p",
+    "p": "9cARrbbzStjgY_jvbhZOmxBzuMX083EN10Z77q1NkPr-fi1XnU4A21_LJhn1HO--D-uzIMxMIoQnHHjIgJEkyNXrHZa6CgvIg-JIeMPlka1Enymi-7yzWFbpCFVCYvvaGjJf9z2Zt2er4fBheZ6oC9v4C0xMixkJNFswK9W_3Mcv3atAU0FfGG2Ruw798-HIgh1I3LEfU5cdUnUpwn7ssSzDWlyQ_0Pe01Dt7g1xhzde91Bmf13XDcck4PGf1WvD",
+    "q": "3sqUg4cRKL1reH2ultCNCwypYWzOQQBd9ZWs7xU5_n6_DXQr2Rx_1rdhhtxmckg1x5sxjvlB0QN1NNJ8K8k79HT1cH_kSRmlBLfRoLv5tfKoMpvyk_z3xt9yl2BY9hzXVX-hhJxdoffP0QKGmYk6PmfKka9KhHEeZUWS6OS9OjIljA7tS0NwrbJa43yIDD2S1D0oiu7VxLuv6cm7S7O-WtDYskCcKVBZUXc1haFq0g4BbGLXtDFKjvU_3WR9DNGJ",
+    "dp": "HrnO_As9zAPlulorhXYgid66uUV25OEju-DCKgtdAV2AaEI_DBnunX8SpUblkKKg_tiXYuhoNICVa0fmubxr_vhQFzj7NbpXbbXjHcZQc7BYPhY0nIjxW4AyTqpqTHn0wQW_XehDydyabvthFJWzqRftoWv-vf15WyRzl2d4P6Bf6bU5q68mtqUsbVjog4-dRDdpHr6-jfL85Yxklj7MVTKlkiy0rFXODFm4BeWEZkWUCBPzXMVc2AooID_VnheF",
+    "dq": "cdP3BSxhK_t7iVhNd2ieZ2LUt54r0zIoz2zlqlGiC9EeM_WC4a6Z8k5HWewJu6IBODamn3HimrO1koNoRcbPBxsqu4vcSyz7DuoMBJ-F-dw8636Z9dptjgJkPctQKI6bxmcrUuHBRRuj5hnwQ0nFpFTLPpvc6sYQzZU6dhtIQw-T93c47hdK3rQdk9TwfbCH8EA_EpzsQ1PRkRUsyITRYP0LeidgogsXV3QcuGW8eg4F1Ca8Jqh4e4n6U1cgPQhh",
+    "qi": "tCUT2gGRUWfXvDdOPO5sHxdMHinY4Dz_fqozozke8jzhiER-knLi6bVe5dnLK9ZmS4F1Ni6EWHkzqEf_5y-gmwFDZs8Yx8OawqDaT7PReL-zjSXJX0dBAmqg5tK7imPCfDM30qqw7RdK6jNeufFrzJY_u6XudojeJUeWMHRpJgNmtMbfR0xBOoUL1s70QafWBrzLWwrpoFbm10iOLxWaRX39yvl2Z_KMDiQqTtStN1SgNSopY3hVCRJiir8nq6hV",
+    "use": "enc",
+    "kid": "client-enc-rsa"
+  },
+  "jwe": "eyJhbGciOiJSU0EtT0FFUC0yNTYiLCJlbmMiOiJBMTI4Q0JDLUhTMjU2IiwidHlwIjoiSldUIiwia2lkIjoiY2xpZW50LWVuYy1yc2EifQ.KYtbwGzV0XlrArV5X40ltkJeHDjUesD7eGX-ZhNfVOEpyuWVHvnaaf5AmfgLChZqTZFiNd6KtOhkdEmvMGLU8x1UH0MlALBKTmxIPKRYeje1On086urb80fe8jEBfvfEUCrr_bpT2sBnuI9zAjhbYZ0AazfqbSRKRmdruwjFXd7o2nP28KTqPoiwzMx-Aw2VT2MsNhjXUlGOL985lOy9ZJv-J7yPzxb-bnaAHDrWwXhf-JkSqlh6UwZpPQvsES0oowt3ugVC0FfnI7izpSeCmpGVZYvrDQwpuzkFQWTCKUt-H2LhS527yLKlHQlk2gQ3tVLJz-ypUwPljsZ0nAzzhQONIhYZr2O0xV9FHeR44XUlD7bAbfRO-d_RamkP2zdxxDaF76EdvkC2sI66KaNu8S33ZXLQhO_MRUTEc1UkA7CdESKq64c0fZxVOumVOLQUGIc6L4tTJTG6YlOY6xoqupAk4gjhK8TnOm66VrARrkF41MUOgcFPUsMW6dQy2mix.iWN40vcGdpGgRC1hd7vQqg.gtwkW2yeR1bvNWmFcaSzsr1ZQHS_R42t_bwqzBrZ10ZnwBwuC1ipUSRYCwwRb2h87W28KFM_LBK7jerc79TWrsia7L3-4gBz9fZn2DF3VD8KwE7TGrCH3QtLvfRL4B79RRubueCRIhAzNdA7CR1i1xhEGoqp_NmWloKkhuTM2TaRnjGEMuTZjCLvIId6fRU2.B3qANtZbEuQlvI0BtnvYDg",
+  "protected_header": {
+    "alg": "RSA-OAEP-256",
+    "enc": "A128CBC-HS256",
+    "typ": "JWT",
+    "kid": "client-enc-rsa"
+  },
+  "segment_octets": {
+    "encrypted_key": 384,
+    "iv": 16,
+    "ciphertext": 144,
+    "tag": 16
+  },
+  "plaintext": "{\"iss\":\"https://as.example.test\",\"sub\":\"user-1\",\"aud\":\"outbound-client\",\"iat\":1797033600,\"exp\":1797033900,\"nonce\":\"n-0S6_WzA2Mj\"}",
+  "expect_by_mode": {
+    "development": "decrypts",
+    "product": "fails"
+  },
+  "note": "product mode sends AES-CBC-HMAC only with crypto.allowCbcJwe on; the harness reports iya-sts's own decryption policy for the mode"
+}

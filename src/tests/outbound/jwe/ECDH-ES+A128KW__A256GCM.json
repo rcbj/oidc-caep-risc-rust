@@ -1,0 +1,43 @@
+{
+  "alg": "ECDH-ES+A128KW",
+  "enc": "A256GCM",
+  "description": "ECDH-ES+A128KW, P-384, enc A256GCM",
+  "recipient_public_jwk": {
+    "kty": "EC",
+    "x": "GKRo-mvK31Z5q_JBA8O2GLZkbpMJiQ29-GscwA30P7mZsXOKoPSS2uAp828Ka78X",
+    "y": "tRNJeQAnFcqLlI8QLENN2PZ_VV-gEgwX1OEa8dxqmIJ8Q_LZnUMo29zV9UhuUL51",
+    "crv": "P-384",
+    "use": "enc",
+    "kid": "client-enc-ec-P-384"
+  },
+  "recipient_private_jwk": {
+    "kty": "EC",
+    "x": "GKRo-mvK31Z5q_JBA8O2GLZkbpMJiQ29-GscwA30P7mZsXOKoPSS2uAp828Ka78X",
+    "y": "tRNJeQAnFcqLlI8QLENN2PZ_VV-gEgwX1OEa8dxqmIJ8Q_LZnUMo29zV9UhuUL51",
+    "crv": "P-384",
+    "d": "eEH7SpcM-VtY9h0mD-grHq2We5fZKatgtuceUW5s0b1YjEylR--NUYwJ9lI8xCsI",
+    "use": "enc",
+    "kid": "client-enc-ec-P-384"
+  },
+  "jwe": "eyJhbGciOiJFQ0RILUVTK0ExMjhLVyIsImVuYyI6IkEyNTZHQ00iLCJ0eXAiOiJKV1QiLCJraWQiOiJjbGllbnQtZW5jLWVjLVAtMzg0IiwiZXBrIjp7Imt0eSI6IkVDIiwiY3J2IjoiUC0zODQiLCJ4IjoiVml1a2FRVVY2OVBfMlNhYjN0cDhQTXBydEFGeWt3SE43R01rc1JNNDlBbGNlV0VwZC1NYUZ5QU82SDQ2cS1tLSIsInkiOiJGdkVjQzNiTjNXWXVxRGNZQ0FuclFKVE5PQlJRblhjNHRiVlBQY0N2MUxOS3lucVlNV1NTSlZYd1hqMUlERUdNIn19.sbHKyyyjRtHavRIqwLW88b1_fzBOYsoEWIUnmtisDrE5IqdUN66GYA.uR2upExrGQserkvD.B8lZqey2AAY8BGRiZxAZpNJIxuweEvx1oMgvjKzkk0TKk6Jz4FxdWQZy5zwDrw92xNCBpxZ3LygNiLQVSyxOYlum9uuFfb_TOjtOmAySIzNHKoTzbb2myngSoM299BsneLYula-bMW1LDsSyvIx5qvVCgl9MD9QWLydCWVyQTnd0.ou8nwr4vco7_zGXsZUkH6Q",
+  "protected_header": {
+    "alg": "ECDH-ES+A128KW",
+    "enc": "A256GCM",
+    "typ": "JWT",
+    "kid": "client-enc-ec-P-384",
+    "epk": {
+      "kty": "EC",
+      "crv": "P-384",
+      "x": "ViukaQUV69P_2Sab3tp8PMprtAFykwHN7GMksRM49AlceWEpd-MaFyAO6H46q-m-",
+      "y": "FvEcC3bN3WYuqDcYCAnrQJTNOBRQnXc4tbVPPcCv1LNKynqYMWSSJVXwXj1IDEGM"
+    }
+  },
+  "segment_octets": {
+    "encrypted_key": 40,
+    "iv": 12,
+    "ciphertext": 129,
+    "tag": 16
+  },
+  "plaintext": "{\"iss\":\"https://as.example.test\",\"sub\":\"user-1\",\"aud\":\"outbound-client\",\"iat\":1797033600,\"exp\":1797033900,\"nonce\":\"n-0S6_WzA2Mj\"}",
+  "expect": "decrypts"
+}

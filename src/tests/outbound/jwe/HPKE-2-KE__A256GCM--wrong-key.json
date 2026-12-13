@@ -1,0 +1,40 @@
+{
+  "alg": "HPKE-2-KE",
+  "enc": "A256GCM",
+  "description": "The same JWE; the private key is a different key of the same type. Decryption must fail (ML-KEM rejects implicitly: the failure is the AEAD tag / key unwrap, not the KEM).",
+  "recipient_public_jwk": {
+    "kty": "EC",
+    "x": "APkg-JwtH_WP9qq0mT5DvbEqTMDT7_8xt3-Wg41ZohaWhYztYty7CFisWHeT9698GX5Hb9bkokpZzvGHxu09obtZ",
+    "y": "AfBrngjUR_E5JoV6cDszvgU7Nvd74bq1wLKOjd4EqGxyICbXEAU7bXbu87uNyyg5d-HlW2sxDhx0L9tPea-udQ9I",
+    "crv": "P-521",
+    "use": "enc",
+    "alg": "HPKE-2-KE",
+    "kid": "client-enc-hpke-2-ke"
+  },
+  "recipient_private_jwk": {
+    "kty": "EC",
+    "x": "APkg-JwtH_WP9qq0mT5DvbEqTMDT7_8xt3-Wg41ZohaWhYztYty7CFisWHeT9698GX5Hb9bkokpZzvGHxu09obtZ",
+    "y": "AfBrngjUR_E5JoV6cDszvgU7Nvd74bq1wLKOjd4EqGxyICbXEAU7bXbu87uNyyg5d-HlW2sxDhx0L9tPea-udQ9I",
+    "crv": "P-521",
+    "d": "AE9BNIpxNHDE0JHUFabrU8Wgq2hipnXrZdiBO_zRLw_3fIsiCtTtowksciITsI7Rn-SKERqR8CPECFjbA7rdBKTf",
+    "use": "enc",
+    "alg": "HPKE-2-KE",
+    "kid": "client-enc-hpke-2-ke"
+  },
+  "jwe": "eyJhbGciOiJIUEtFLTItS0UiLCJlbmMiOiJBMjU2R0NNIiwidHlwIjoiSldUIiwia2lkIjoiY2xpZW50LWVuYy1ocGtlLTIta2UiLCJlayI6IkJBRGxXV1ZDZzZPTWV2MVFjdk9yWTlyRlM0Q1NBWjBrVFNXanZVLUZmVEVhdXktdmdTX3hMby1YTGx1SjdNZ3YycFZGeDlDb1g1QTMzcGRIdEd6dV83M2l1Z0NFVEtHUG1nVmNpS1UxM2pNSVdybXczT3poblZxRkp6TmZOcTI3aTlldzZBT1NoQ0hrcFZJTUpjTm5EMEJmSEU5TFFZdnFsMlpZMXBDdkF3UEpTMTR6UFEifQ.wtm1qLu25M78-EIshEpd2X1q2QHsP3m7iGb7Bvm6WdAJNYXRUSqVeaLrToOzLe3-._KUs33YMan9JtG0G.0NAVHdYyuHKSy2eVoYzf8On8JJuKzhE8Xi5M4z8-0jqJP7UnVtAz0bcYzf_67z0xfO_DgSGmWiQPRv42VD9ZfBJkC4PjJXUxEO3t1ZKppi57JKqR8lNb7YstbOib8tzHLp-C1h8Pqztf3kgNuVWkTqOPfeGCIFNiGDX8QIqoCYxw.bH-LpRuOIA6oBNqx5_0xnQ",
+  "protected_header": {
+    "alg": "HPKE-2-KE",
+    "enc": "A256GCM",
+    "typ": "JWT",
+    "kid": "client-enc-hpke-2-ke",
+    "ek": "BADlWWVCg6OMev1QcvOrY9rFS4CSAZ0kTSWjvU-FfTEauy-vgS_xLo-XLluJ7Mgv2pVFx9CoX5A33pdHtGzu_73iugCETKGPmgVciKU13jMIWrmw3OzhnVqFJzNfNq27i9ew6AOShCHkpVIMJcNnD0BfHE9LQYvql2ZY1pCvAwPJS14zPQ"
+  },
+  "segment_octets": {
+    "encrypted_key": 48,
+    "iv": 12,
+    "ciphertext": 129,
+    "tag": 16
+  },
+  "plaintext": "{\"iss\":\"https://as.example.test\",\"sub\":\"user-1\",\"aud\":\"outbound-client\",\"iat\":1797033600,\"exp\":1797033900,\"nonce\":\"n-0S6_WzA2Mj\"}",
+  "expect": "fails"
+}
