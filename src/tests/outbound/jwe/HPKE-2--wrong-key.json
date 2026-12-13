@@ -1,0 +1,38 @@
+{
+  "alg": "HPKE-2",
+  "enc": null,
+  "description": "The same JWE; the private key is a different key of the same type. Decryption must fail (ML-KEM rejects implicitly: the failure is the AEAD tag / key unwrap, not the KEM).",
+  "recipient_public_jwk": {
+    "kty": "EC",
+    "x": "AD6CJZXyGV5dcfxLh_qPJxu-OiK6Ugdin0azvy7_zz6i2pq_d9gdFl0NgHwUfwvvffH6ly8YxiEZLdSRxyQbZL5t",
+    "y": "APqWK8drpVVjkZpii2_gDMl_rqAlCKn8t0yuNB6EMBgBAJ5DFiCQaXjxzc1jxd6koUgMYvcIXP1yo61nZgOzYyyY",
+    "crv": "P-521",
+    "use": "enc",
+    "alg": "HPKE-2",
+    "kid": "client-enc-hpke-2"
+  },
+  "recipient_private_jwk": {
+    "kty": "EC",
+    "x": "AD6CJZXyGV5dcfxLh_qPJxu-OiK6Ugdin0azvy7_zz6i2pq_d9gdFl0NgHwUfwvvffH6ly8YxiEZLdSRxyQbZL5t",
+    "y": "APqWK8drpVVjkZpii2_gDMl_rqAlCKn8t0yuNB6EMBgBAJ5DFiCQaXjxzc1jxd6koUgMYvcIXP1yo61nZgOzYyyY",
+    "crv": "P-521",
+    "d": "AZ7CpqLLogwenl80-yoBKXzaxeKcGCAQwBRVTGnxj_LDtZQ6DoPWsw-6ISqpqJQ8Rbod9duQpBngEBpjcRPDQE3z",
+    "use": "enc",
+    "alg": "HPKE-2",
+    "kid": "client-enc-hpke-2"
+  },
+  "jwe": "eyJhbGciOiJIUEtFLTIiLCJ0eXAiOiJKV1QiLCJraWQiOiJjbGllbnQtZW5jLWhwa2UtMiJ9.BADdagqrSUBa9eukaFCEz_ReCV8mchUx0rQzm-vfEeDeH93Y5GqGhUn6i52ovQUdO0Np0buN7ODy97kq_0qwQHEUEAFjeaArZPZ8BSv3HR7XNu37kWHJOjcYXYqUIiFCRROUpav1xBnBunCJBf3we4k5_xql1By2dn2XFwYVWW090JT5Mg..hcxQI_1EwlH4p0uBYHh2T2_DdbrTs1M-3HYUPzKppLc0Ct0teqCaRwZ4tvVuyUNUfTDVEnxSE2GxBPfD0o2e4Na8BPtckYJyr0cHMruqU3RoIJpiBJX552aRbzBBw_dMy4ua1NvXLNP03SuON-nzmtTSmYQfN7g00YMrj1bSufikGTzHj-6XiyJVIXtXai_Myg.",
+  "protected_header": {
+    "alg": "HPKE-2",
+    "typ": "JWT",
+    "kid": "client-enc-hpke-2"
+  },
+  "segment_octets": {
+    "encrypted_key": 133,
+    "iv": 0,
+    "ciphertext": 145,
+    "tag": 0
+  },
+  "plaintext": "{\"iss\":\"https://as.example.test\",\"sub\":\"user-1\",\"aud\":\"outbound-client\",\"iat\":1797033600,\"exp\":1797033900,\"nonce\":\"n-0S6_WzA2Mj\"}",
+  "expect": "fails"
+}

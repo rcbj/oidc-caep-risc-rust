@@ -8,23 +8,28 @@ mod config;
 mod discovery;
 mod dpop;
 mod error;
+mod hpke_kems;
 mod http;
 mod idtoken;
+mod jwe;
 mod keys;
 #[cfg(feature = "pep")]
 pub mod pep;
 mod pkce;
 mod rp;
 mod sigalg;
+mod sigsign;
 mod ssf;
 mod value;
 
 pub use b64::{b64url_decode, b64url_encode};
 pub use config::{apply_defaults, check_redirect, is_loopback, read_config_file, resolve_config, Resolved};
 pub use discovery::DEFAULT_SCOPES;
-pub use dpop::{Dpop, DPOP_ALG};
+pub use dpop::{Dpop, DPOP_ALG, DPOP_ED448_REFUSED};
 pub use error::OidcError;
 pub use idtoken::{hash_claim, validate_id_token};
+pub use jwe::{generate_key as generate_encryption_key, public_jwk as public_encryption_jwk, DECRYPT_FAILED, JWE_ALGORITHMS, JWE_CBC as JWE_CBC_ENCRYPTION, JWE_GCM as JWE_GCM_ENCRYPTION};
+pub use sigsign::{SigningKey, SIGNING_ALGORITHMS};
 pub use keys::{ASYMMETRIC as JWS_ALGORITHMS, SYMMETRIC as ID_TOKEN_HMAC_ALGORITHMS};
 pub use pkce::{code_challenge_s256, random_token};
 pub use rp::{Access, AuthorizeOptions, EndSessionOptions, Login, MemorySessionStore, RelyingParty, SessionStore, SessionStoreStats, Transaction, DEFAULT_SESSION_MAX_ENTRIES, DEFAULT_SESSION_TTL_SEC, SESSION_REFRESH_MARGIN_SEC};
@@ -43,6 +48,8 @@ mod demo_pep_test;
 mod pep_test;
 #[cfg(test)]
 mod concurrency_test;
+#[cfg(test)]
+mod outbound_test;
 #[cfg(test)]
 mod profile_test;
 #[cfg(test)]

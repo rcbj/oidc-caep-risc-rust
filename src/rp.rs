@@ -14,11 +14,20 @@ use crate::b64::b64url_encode;
 use crate::config::{apply_defaults, check_redirect, read_config_file};
 use crate::discovery::{discover_provider, id_token_algorithms, scheme_of};
 use crate::dpop::{resource_wants_nonce, Dpop, DPOP_ALG};
+use crate::jwe;
 use crate::error::OidcError;
 use crate::http::{send, Answer};
 use crate::value::{string_list, JsonMap};
 use crate::idtoken::{validate_id_token, TokenChecks};
 use crate::keys::{load_private_key, sign_jws, PrivateKey};
+
+/// The `private_key_jwt` key, the algorithm it signs with and its `kid` (sent when known).
+#[derive(Clone)]
+pub(crate) struct ClientKey {
+    pub(crate) key: PrivateKey,
+    pub(crate) alg: String,
+    pub(crate) kid: Option<String>,
+}
 use crate::pkce::{code_challenge_s256, random_token};
 use crate::value::{as_f64, as_map, as_string_list, contains_str, is_exact_true, map_str};
 
@@ -82,7 +91,7 @@ fn uuid4() -> String {
         buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7], buf[8], buf[9], buf[10], buf[11], buf[12], buf[13], buf[14], buf[15])
 }
 
-fn apply_client_auth(config: &JsonMap, key: Option<&PrivateKey>, body: &mut HashMap<String, String>, headers: &mut Vec<(String, String)>, audience: &str) -> Result<(), OidcError> {
+pub(crate) fn apply_client_auth(config: &JsonMap, key: Option<&ClientKey>, body: &mut HashMap<String, String>, headers: &mut Vec<(String, String)>, audience: &str) -> Result<(), OidcError> {
     let method = map_str(config, "tokenEndpointAuthMethod");
     let client_id = map_str(config, "clientId");
     match method.as_str() {
@@ -97,13 +106,13 @@ fn apply_client_auth(config: &JsonMap, key: Option<&PrivateKey>, body: &mut Hash
             Ok(())
         }
         _ => {
-            let key = key.ok_or_else(|| OidcError::new("config", "private_key_jwt has no signing key"))?;
-            let mut alg = map_str(config, "privateKeyAlg");
-            if alg.is_empty() {
-                alg = "RS256".into();
-            }
+            let client = key.ok_or_else(|| OidcError::new("config", "private_key_jwt has no signing key"))?;
+            let (key, alg) = (&client.key, client.alg.clone());
             let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-            let header = serde_json::json!({"alg": alg, "typ": "JWT"});
+            let mut header = serde_json::json!({"alg": alg, "typ": "JWT"});
+            if let Some(kid) = &client.kid {
+                header["kid"] = Value::String(kid.clone());
+            }
             let claims = serde_json::json!({"iss": client_id, "sub": client_id, "aud": audience, "jti": uuid4(), "iat": now, "exp": now + 60});
             let signing = format!("{}.{}", b64url_encode(&serde_json::to_vec(&header).unwrap_or_default()), b64url_encode(&serde_json::to_vec(&claims).unwrap_or_default()));
             let sig = sign_jws(key, &alg, signing.as_bytes())?;
@@ -379,8 +388,12 @@ struct TokenResponse {
 pub struct RelyingParty {
     config: JsonMap,
     metadata: JsonMap,
-    key: Option<PrivateKey>,
+    key: Option<ClientKey>,
     algs: Vec<String>,
+    /// Private JWKs that open JWE ID Tokens and UserInfo (`decryptionKeys`).
+    decryption_keys: Vec<JsonMap>,
+    /// `allowCbcJwe`: AxxxCBC-HSyyy content encryption accepted.
+    allow_cbc_jwe: bool,
     dpop: Option<Dpop>,
     require_typ_at_hash: bool,
     /// The provider's keys and the generation they were fetched in (a
@@ -474,11 +487,22 @@ impl RelyingParty {
         let key = if map_str(&config, "privateKeyPem").is_empty() {
             None
         } else {
-            let mut alg = map_str(&config, "privateKeyAlg");
-            if alg.is_empty() {
-                alg = "RS256".into();
+            let named = map_str(&config, "privateKeyAlg");
+            let (key, kid) = load_private_key(&map_str(&config, "privateKeyPem"), &named)?;
+            let alg = if named.is_empty() { key.default_alg().to_string() } else { named };
+            // The provider's advertised list, when it has one, must name the algorithm.
+            if let Some(list) = metadata.get("token_endpoint_auth_signing_alg_values_supported").and_then(as_string_list) {
+                if method == "private_key_jwt" && !list.is_empty() && !contains_str(&list, &alg) {
+                    return Err(OidcError::new("discovery", format!("the provider does not advertise {alg} in token_endpoint_auth_signing_alg_values_supported ({})", list.join(", "))));
+                }
             }
-            Some(load_private_key(&map_str(&config, "privateKeyPem"), &alg)?)
+            Some(ClientKey { key, alg, kid })
+        };
+        let decryption_keys = crate::config::decryption_keys(config.get("decryptionKeys"))?;
+        let allow_cbc_jwe = match config.get("allowCbcJwe") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(flag)) => *flag,
+            Some(_) => return Err(OidcError::new("config", "allowCbcJwe must be true or false")),
         };
         let pinned = map_str(&config, "idTokenSignedResponseAlg");
         let allowed = string_list(config.get("idTokenSigningAlgs").unwrap_or(&Value::Null));
@@ -498,7 +522,7 @@ impl RelyingParty {
         }
         let dpop = Self::dpop_key(&config, &metadata)?;
         #[cfg(feature = "pep")]
-        let pep = crate::pep::build(&config, &metadata, key.as_ref(), dpop.as_ref())?;
+        let pep = crate::pep::build(&config, &metadata, key.as_ref().map(|k| &k.key), dpop.as_ref())?;
         #[cfg(not(feature = "pep"))]
         if config.get("pep").is_some_and(|v| !v.is_null()) {
             return Err(OidcError::new("config", "pep is configured, and this build has no embedded PEP (the oidc-caep-risc `pep` feature)"));
@@ -520,6 +544,8 @@ impl RelyingParty {
             metadata,
             key,
             algs,
+            decryption_keys,
+            allow_cbc_jwe,
             dpop,
             require_typ_at_hash,
             jwks: Mutex::new(None),
@@ -534,27 +560,86 @@ impl RelyingParty {
         })
     }
 
-    /// `dpop`: `auto` uses DPoP when the provider advertises ES256 in
-    /// `dpop_signing_alg_values_supported`, `always` requires that, `never` sends no proofs.
+    /// `dpop`: `auto` uses DPoP when the provider advertises the proof
+    /// algorithm in `dpop_signing_alg_values_supported`, `always` requires
+    /// that, `never` sends no proofs. The algorithm is `dpopAlg`, else the
+    /// `dpopKey`'s own (RS256 for RSA), else ES256 for a generated key.
     fn dpop_key(config: &JsonMap, metadata: &JsonMap) -> Result<Option<Dpop>, OidcError> {
         let mode = map_str(config, "dpop");
         let pem = map_str(config, "dpopKey");
-        let named = if pem.is_empty() { None } else { Some(Dpop::from_pem(&pem)?) };
+        let alg = map_str(config, "dpopAlg");
+        if !alg.is_empty() && !crate::sigsign::SIGNING_ALGORITHMS.contains(&alg.as_str()) {
+            return Err(OidcError::new("config", format!("dpopAlg {alg} is not an algorithm this library signs with")));
+        }
+        let named = if pem.is_empty() { None } else { Some(Dpop::from_text(&pem, &alg)?) };
         if mode == "never" {
             return Ok(None);
         }
+        let want = match &named {
+            Some(dpop) => dpop.alg().to_string(),
+            None if alg.is_empty() => DPOP_ALG.to_string(),
+            None => alg.clone(),
+        };
         let advertised = metadata.get("dpop_signing_alg_values_supported").and_then(as_string_list);
-        let es256 = advertised.as_ref().is_some_and(|list| contains_str(list, DPOP_ALG));
+        let listed = advertised.as_ref().is_some_and(|list| contains_str(list, &want));
         if mode == "always" && advertised.is_none() {
             return Err(OidcError::new("discovery", "dpop is always, and the provider does not advertise dpop_signing_alg_values_supported"));
         }
-        if mode == "always" && !es256 {
-            return Err(OidcError::new("discovery", "dpop is always, and the provider does not advertise ES256 for DPoP"));
+        if mode == "always" && !listed {
+            return Err(OidcError::new("discovery", format!("dpop is always, and the provider does not advertise {want} for DPoP")));
         }
-        if !es256 {
+        if !listed {
             return Ok(None);
         }
-        Ok(Some(named.unwrap_or_else(Dpop::generate)))
+        match named {
+            Some(dpop) => Ok(Some(dpop)),
+            None => Ok(Some(Dpop::generate_for(&want)?)),
+        }
+    }
+
+    /// The public JWK Set of the `private_key_jwt` key (`use: sig`, its `alg`,
+    /// and `kid` when the key has one), for registering the client.
+    pub fn client_jwks(&self) -> Value {
+        let keys: Vec<Value> = self.key.iter().map(|client| {
+            let mut jwk = client.key.public_jwk();
+            jwk.insert("use".into(), Value::String("sig".into()));
+            jwk.insert("alg".into(), Value::String(client.alg.clone()));
+            if let Some(kid) = &client.kid {
+                jwk.insert("kid".into(), Value::String(kid.clone()));
+            }
+            Value::Object(jwk)
+        }).collect();
+        serde_json::json!({ "keys": keys })
+    }
+
+    /// The public JWK Set of the decryption keys (`decryptionKeys`), for the
+    /// client's `jwks` / `jwks_uri` at the provider.
+    pub fn encryption_jwks(&self) -> Value {
+        let keys: Vec<Value> = self.decryption_keys.iter().map(|k| Value::Object(jwe::public_jwk(k))).collect();
+        serde_json::json!({ "keys": keys })
+    }
+
+    /// Opens a JWE (an encrypted ID Token or UserInfo response) and returns
+    /// the signed JWT inside. A token that is not a JWE is returned as it is.
+    pub(crate) fn open_nested(&self, token: &str) -> Result<String, OidcError> {
+        if !jwe::is_compact_jwe(token) {
+            return Ok(token.to_string());
+        }
+        if self.decryption_keys.is_empty() {
+            return Err(OidcError::new("validation", "the token is encrypted (JWE), and this client has no decryptionKeys"));
+        }
+        let (_, plain) = jwe::decrypt(token, &self.decryption_keys, self.allow_cbc_jwe).map_err(|err| OidcError::new("validation", err.0))?;
+        let inner = String::from_utf8(plain).map_err(|_| OidcError::new("validation", "the decrypted token is not a signed JWT; an unsigned (encrypted-only) token is refused"))?;
+        let inner = inner.trim().to_string();
+        let parts: Vec<&str> = inner.split('.').collect();
+        let jws = parts.len() == 3
+            && parts[..2].iter().all(|p| !p.is_empty())
+            && parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+            && crate::b64::b64url_decode(parts[0], "header").ok().and_then(|h| serde_json::from_slice::<Value>(&h).ok()).is_some_and(|h| h.get("alg").is_some());
+        if !jws {
+            return Err(OidcError::new("validation", "the decrypted token is not a signed JWT; an unsigned (encrypted-only) token is refused"));
+        }
+        Ok(inner)
     }
 
     /// The embedded PEP, when the configuration has a `pep` section.
@@ -592,6 +677,11 @@ impl RelyingParty {
     /// True when this relying party sends DPoP proofs.
     pub fn uses_dpop(&self) -> bool {
         self.dpop.is_some()
+    }
+
+    /// The DPoP proof algorithm, when DPoP is in use.
+    pub fn dpop_alg(&self) -> Option<&'static str> {
+        self.dpop.as_ref().map(Dpop::alg)
     }
 
     /// The DPoP key's JWK thumbprint (`dpop_jkt`), when DPoP is in use.
@@ -860,6 +950,8 @@ impl RelyingParty {
     }
 
     fn id_token(&self, token: &str, mut extra: TokenChecks) -> Result<JsonMap, OidcError> {
+        let opened = self.open_nested(token)?;
+        let token = opened.as_str();
         extra.issuer = map_str(&self.metadata, "issuer");
         extra.client_id = map_str(&self.config, "clientId");
         if extra.algorithms.is_empty() {

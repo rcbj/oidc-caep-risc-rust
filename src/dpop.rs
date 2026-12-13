@@ -1,57 +1,83 @@
 // SPDX-FileCopyrightText: 2026 Iya CyberSecurity Solutions, LLC
 // SPDX-License-Identifier: MIT
 
-//! DPoP (RFC 9449): the relying party's ES256 proof key, its proofs, and the
-//! latest `DPoP-Nonce` each server origin gave.
+//! DPoP (RFC 9449): the relying party's proof key, its proofs, and the
+//! latest `DPoP-Nonce` each server origin gave. The proof key may be any key
+//! `sigsign` signs with (RSA, EC, Ed25519, ML-DSA, SLH-DSA, composite), except
+//! Ed448: iya-sts refuses an EdDSA proof on Ed448 until rcbj/iya-sts#2708.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use p256::ecdsa::signature::Signer;
-use p256::elliptic_curve::Generate;
-use p256::ecdsa::{Signature, SigningKey};
-use p256::pkcs8::DecodePrivateKey;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::b64::b64url_encode;
 use crate::error::OidcError;
 use crate::pkce::random_token;
+use crate::sigsign::SigningKey;
 
-/// The one algorithm this crate signs DPoP proofs with.
+/// The algorithm a generated DPoP key uses when `dpopAlg` names none.
 pub const DPOP_ALG: &str = "ES256";
 
-/// An ES256 (P-256) proof key and the nonces servers have handed out.
+/// Why an Ed448 DPoP key is refused.
+pub const DPOP_ED448_REFUSED: &str = "DPoP with an Ed448 key (EdDSA) is refused: iya-sts rejects Ed448 DPoP proofs until rcbj/iya-sts#2708 is fixed; use Ed25519, ES256 or another algorithm";
+
+/// A proof key and the nonces servers have handed out.
 pub struct Dpop {
     key: SigningKey,
+    alg: &'static str,
     jwk: Value,
     thumbprint: String,
     nonces: Mutex<HashMap<String, String>>,
 }
 
 impl Dpop {
-    /// A key pair generated now and held in memory only.
+    /// An ES256 key pair generated now and held in memory only.
     pub fn generate() -> Self {
-        Self::from_key(SigningKey::generate())
+        Self::generate_for(DPOP_ALG).expect("ES256 key generation")
     }
 
-    /// A P-256 private key in PEM (PKCS #8 `PRIVATE KEY` or SEC 1 `EC PRIVATE KEY`).
+    /// A key pair for `alg`, generated now and held in memory only.
+    pub fn generate_for(alg: &str) -> Result<Self, OidcError> {
+        let key = SigningKey::generate(alg).map_err(|err| OidcError::new("config", format!("dpopAlg: {err}")))?;
+        Self::from_key(key, alg)
+    }
+
+    /// A private key in PEM (PKCS #8, SEC 1 `EC PRIVATE KEY`, PKCS #1) or a
+    /// private JWK, signing with its default algorithm (RS256 for RSA).
     pub fn from_pem(pem: &str) -> Result<Self, OidcError> {
-        let key = SigningKey::from_pkcs8_pem(pem)
-            .or_else(|_| p256::SecretKey::from_sec1_pem(pem).map(SigningKey::from))
-            .map_err(|_| OidcError::new("config", "dpopKey is not a P-256 (ES256) private key in PEM"))?;
-        Ok(Self::from_key(key))
+        Self::from_text(pem, "")
     }
 
-    fn from_key(key: SigningKey) -> Self {
-        let point = key.verifying_key().to_sec1_point(false);
-        let x = b64url_encode(point.x().map(|v| v.as_slice()).unwrap_or_default());
-        let y = b64url_encode(point.y().map(|v| v.as_slice()).unwrap_or_default());
-        // RFC 7638: the required members only, in lexicographic order, no white space.
-        let canonical = format!("{{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"{x}\",\"y\":\"{y}\"}}");
-        let thumbprint = b64url_encode(&Sha256::digest(canonical.as_bytes()));
-        Self { key, jwk: json!({"kty": "EC", "crv": "P-256", "x": x, "y": y}), thumbprint, nonces: Mutex::new(HashMap::new()) }
+    /// As [`Dpop::from_pem`], signing with `alg` (empty: the key's default).
+    pub fn from_text(text: &str, alg: &str) -> Result<Self, OidcError> {
+        let key = SigningKey::from_text(text).map_err(|err| OidcError::new("config", format!("dpopKey could not be read: {err}")))?;
+        let alg = if alg.is_empty() { key.default_alg() } else { alg };
+        Self::from_key(key, alg)
+    }
+
+    /// A proof key that signs with `alg`, which must fit it.
+    pub fn from_key(key: SigningKey, alg: &str) -> Result<Self, OidcError> {
+        if key.is_ed448() {
+            return Err(OidcError::new("config", DPOP_ED448_REFUSED));
+        }
+        key.check_alg(alg).map_err(|err| OidcError::new("config", format!("dpopAlg: {err}")))?;
+        let alg = key.algorithms().into_iter().find(|a| *a == alg).unwrap_or(DPOP_ALG);
+        let jwk = Value::Object(key.public_jwk());
+        let thumbprint = key.thumbprint();
+        Ok(Self { key, alg, jwk, thumbprint, nonces: Mutex::new(HashMap::new()) })
+    }
+
+    /// The algorithm every proof is signed with.
+    pub fn alg(&self) -> &'static str {
+        self.alg
+    }
+
+    /// The private key (to compare with other keys, or to store a generated one).
+    pub fn key(&self) -> &SigningKey {
+        &self.key
     }
 
     /// The JWK SHA-256 thumbprint, sent as `dpop_jkt`.
@@ -69,7 +95,7 @@ impl Dpop {
     pub fn proof(&self, method: &str, url: &str, access_token: Option<&str>) -> Result<String, OidcError> {
         let htu = htu(url)?;
         let iat = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        let header = json!({"typ": "dpop+jwt", "alg": DPOP_ALG, "jwk": self.jwk});
+        let header = json!({"typ": "dpop+jwt", "alg": self.alg, "jwk": self.jwk});
         let mut claims = json!({"jti": random_token(), "htm": method.to_ascii_uppercase(), "htu": htu, "iat": iat});
         if let Some(nonce) = self.nonce_for(url) {
             claims["nonce"] = Value::String(nonce);
@@ -79,8 +105,8 @@ impl Dpop {
         }
         let encode = |value: &Value| b64url_encode(&serde_json::to_vec(value).unwrap_or_default());
         let signing = format!("{}.{}", encode(&header), encode(&claims));
-        let signature: Signature = self.key.sign(signing.as_bytes());
-        Ok(format!("{signing}.{}", b64url_encode(&signature.to_bytes())))
+        let signature = self.key.sign(self.alg, signing.as_bytes()).map_err(|err| OidcError::new("protocol", format!("the DPoP proof could not be signed: {err}")))?;
+        Ok(format!("{signing}.{}", b64url_encode(&signature)))
     }
 
     /// Remembers the latest nonce a server gave, per origin.

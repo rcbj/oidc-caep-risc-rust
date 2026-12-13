@@ -1,0 +1,38 @@
+{
+  "alg": "HPKE-3-KE",
+  "enc": "A256GCM",
+  "description": "HPKE-3-KE HPKE Key Encryption of a random CEK, enc A256GCM",
+  "recipient_public_jwk": {
+    "kty": "OKP",
+    "crv": "X25519",
+    "x": "EoJ9As2h9IMPR6cyHwrjt9MxWpTd39t3Z9Rop53f21g",
+    "use": "enc",
+    "alg": "HPKE-3-KE",
+    "kid": "client-enc-hpke-3-ke"
+  },
+  "recipient_private_jwk": {
+    "kty": "OKP",
+    "crv": "X25519",
+    "x": "EoJ9As2h9IMPR6cyHwrjt9MxWpTd39t3Z9Rop53f21g",
+    "d": "UMf4lM5A6OCxnmh4-FVgLbuiWbKGQmatswxzl_9O3Wg",
+    "use": "enc",
+    "alg": "HPKE-3-KE",
+    "kid": "client-enc-hpke-3-ke"
+  },
+  "jwe": "eyJhbGciOiJIUEtFLTMtS0UiLCJlbmMiOiJBMjU2R0NNIiwidHlwIjoiSldUIiwia2lkIjoiY2xpZW50LWVuYy1ocGtlLTMta2UiLCJlayI6InhkYzRaSHctOUZjYl9WNU96RGlnNXM2YWhvN1hlSmtuNjZhdmotSUh4WG8ifQ.hjwRD2lC0mQItbKKrZpdGT3XxJbgtDg7572opm6mRVS0IdFBHYa0IshPRkmv44dS.J0wofhfY1Eo24e3C.NJqsnxs31odWuSsWx5kwE2VX01RS-U_QWdb9SRe_liEVyf_CdUozzk8YJ3DG_iak0uE6t-m2htrqkBqVgxXMq1k0fD8uzc0iOeWR6TCdX1xZ1EO_QUJID6Gb8GekP0kdyEcjRaROV1v79UTQ7N0RuuHNgPgPEWjrRhIHYw4wHboB.Tl2xkVppgE-fKzhoGqgJzw",
+  "protected_header": {
+    "alg": "HPKE-3-KE",
+    "enc": "A256GCM",
+    "typ": "JWT",
+    "kid": "client-enc-hpke-3-ke",
+    "ek": "xdc4ZHw-9Fcb_V5OzDig5s6aho7XeJkn66avj-IHxXo"
+  },
+  "segment_octets": {
+    "encrypted_key": 48,
+    "iv": 12,
+    "ciphertext": 129,
+    "tag": 16
+  },
+  "plaintext": "{\"iss\":\"https://as.example.test\",\"sub\":\"user-1\",\"aud\":\"outbound-client\",\"iat\":1797033600,\"exp\":1797033900,\"nonce\":\"n-0S6_WzA2Mj\"}",
+  "expect": "decrypts"
+}

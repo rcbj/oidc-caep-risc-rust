@@ -1,0 +1,38 @@
+{
+  "alg": "HPKE-7",
+  "enc": null,
+  "description": "HPKE-7 HPKE Integrated Encryption (no enc; IV and tag segments empty)",
+  "recipient_public_jwk": {
+    "kty": "EC",
+    "x": "Mkz2YO5Aa--L7halHlkgM76-pbSwoMFbpYCaJFXJG8s",
+    "y": "qgQJ5UjJgNFLJPnR7DVgdPEsuT1YyAox6wmjrCJLlqk",
+    "crv": "P-256",
+    "use": "enc",
+    "alg": "HPKE-7",
+    "kid": "client-enc-hpke-7"
+  },
+  "recipient_private_jwk": {
+    "kty": "EC",
+    "x": "Mkz2YO5Aa--L7halHlkgM76-pbSwoMFbpYCaJFXJG8s",
+    "y": "qgQJ5UjJgNFLJPnR7DVgdPEsuT1YyAox6wmjrCJLlqk",
+    "crv": "P-256",
+    "d": "pBzG_vwIA8GIH_8Orl7qLtyxQAs0y7usUkiclBDIuJM",
+    "use": "enc",
+    "alg": "HPKE-7",
+    "kid": "client-enc-hpke-7"
+  },
+  "jwe": "eyJhbGciOiJIUEtFLTciLCJ0eXAiOiJKV1QiLCJraWQiOiJjbGllbnQtZW5jLWhwa2UtNyJ9.BKOuC9bGQCCAZtLOKPhdjgn40wJxLtKUEDC5zI1HQelf0Vs7vIFNfm8kUjpeWos2tTx9DAwTvuFh3B25FP_EGOc..Ng2YO-S2Ay8ilsxVjmSol8DB1I6H9_RsQc7pAQY5FpnuQ9BXnzrMDJGo743uqenRfI9YoIk3prwTRe_LtCRKbmizyy88igN3Tad7B-HWAe-RbQ8XIgUVq6gyBwwJlw4Bgeahp8vhQvk0MGmbwH1M_gp38ACw4b5lIO5yj7_fZOKDAn-McDiv-ln8qOknY0PoQA.",
+  "protected_header": {
+    "alg": "HPKE-7",
+    "typ": "JWT",
+    "kid": "client-enc-hpke-7"
+  },
+  "segment_octets": {
+    "encrypted_key": 65,
+    "iv": 0,
+    "ciphertext": 145,
+    "tag": 0
+  },
+  "plaintext": "{\"iss\":\"https://as.example.test\",\"sub\":\"user-1\",\"aud\":\"outbound-client\",\"iat\":1797033600,\"exp\":1797033900,\"nonce\":\"n-0S6_WzA2Mj\"}",
+  "expect": "decrypts"
+}

@@ -1,0 +1,38 @@
+{
+  "alg": "HPKE-1",
+  "enc": null,
+  "description": "HPKE-1 HPKE Integrated Encryption (no enc; IV and tag segments empty)",
+  "recipient_public_jwk": {
+    "kty": "EC",
+    "x": "LyD3rwW5_v8KZnLEpz6ZSC4WyaZXQprsv89t4FqG9B2jyVuU2ISoTpWe476kY4Dh",
+    "y": "TizOBoZpIyW_8Sdl4VaxihSMCqFt9ljVvRWHPc2sReCa5MAO_DAFkU2QWm2b_EZB",
+    "crv": "P-384",
+    "use": "enc",
+    "alg": "HPKE-1",
+    "kid": "client-enc-hpke-1"
+  },
+  "recipient_private_jwk": {
+    "kty": "EC",
+    "x": "LyD3rwW5_v8KZnLEpz6ZSC4WyaZXQprsv89t4FqG9B2jyVuU2ISoTpWe476kY4Dh",
+    "y": "TizOBoZpIyW_8Sdl4VaxihSMCqFt9ljVvRWHPc2sReCa5MAO_DAFkU2QWm2b_EZB",
+    "crv": "P-384",
+    "d": "39av5hhiszw8D18goG_bu-prwkx8wy7Cx9OD0k1RpjH02OzRR4A7WDBmu20_wKhu",
+    "use": "enc",
+    "alg": "HPKE-1",
+    "kid": "client-enc-hpke-1"
+  },
+  "jwe": "eyJhbGciOiJIUEtFLTEiLCJ0eXAiOiJKV1QiLCJraWQiOiJjbGllbnQtZW5jLWhwa2UtMSJ9.BNIAFQ0xof1eeHbvJEV6VxCZew1qanst3qiPy7mzmtHJFUq2e6P5UcvFP9TdApUFR4dAg0wIZ5N8CLdBJ7uvwX3CccNRl4w5rk5Ip5yjLDfYT7YrjkSuP9zIzpgL-HLD3Q..JDYpqVRDyeoAJpEVeWOp11C6S1kLRldWt60nAD0Va_GNLRXAcv8XplaYCYXUe_twhJfiVxpPvZClFng4l53y8DGtRRHq2HO4KQD0DzbfZrLDf9Ox8aKXaS5l3-mqs0ZRne_hofS-aFNCRqN2wK5nCAI9HqJodhxsM8BBYi9PIamKOygqL0VRi-qzxXtCtGWujA.",
+  "protected_header": {
+    "alg": "HPKE-1",
+    "typ": "JWT",
+    "kid": "client-enc-hpke-1"
+  },
+  "segment_octets": {
+    "encrypted_key": 97,
+    "iv": 0,
+    "ciphertext": 145,
+    "tag": 0
+  },
+  "plaintext": "{\"iss\":\"https://as.example.test\",\"sub\":\"user-1\",\"aud\":\"outbound-client\",\"iat\":1797033600,\"exp\":1797033900,\"nonce\":\"n-0S6_WzA2Mj\"}",
+  "expect": "decrypts"
+}

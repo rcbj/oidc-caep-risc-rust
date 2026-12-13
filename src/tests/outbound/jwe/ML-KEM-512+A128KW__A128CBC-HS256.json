@@ -1,0 +1,49 @@
+{
+  "alg": "ML-KEM-512+A128KW",
+  "enc": "A128CBC-HS256",
+  "description": "ML-KEM-512+A128KW: KMAC256 → KEK, AES Key Wrap of a random CEK, enc A128CBC-HS256",
+  "recipient_public_jwk": {
+    "kty": "AKP",
+    "pub": "7Yt51gwA9wSztZu9DEA-AZugI7xIgspmlLqxdEO8K-SC3zUaDiM_nJgKuxQuuXVN4RA6sBC5aRG6ZtsPQnR6gQMxz8NQFDsZD6GFxOdsiDsOWmlH9eQq3gNWM7KT72Mf3DVhnXCPKDmDCPDGe2rOXXMNVrlwG2QWPFJLR_gZUGUnKYgbzStYHoRx_Ou4CLWWjSLOxvpMQNl4vUOzXVTEUgq8DaFRdJg5ZHFBwkVw_Gdkf2QBYTc18co1kDmkBVxsHwUTjqVQIVxbr7yTLKNrwfd5lULHhcNnDIGlimS5kCduuZhcK5lcXQJlG7gdqHIhIAAXt7wh_QB5eIRWV1iVACI0vysbmdIN9Ks8vGcDn8OZ6OIt8qYcWqt3dHiRcskBMlIGa5yz6uIBsJdPquM27KxJToefgwwhkuuUR1lAC4akvWucR0M5IzyMKqUchBZG9vmY5NMmMnKJ7belzuJueMFsfdmLsSnGolEfyDdZLCOmhUJpDBQHLMifitUEw_QzQneirECJzUSoROVizNueu2iLQKs_FBI4zBB5gMygvXwNDaxrEHdi0pokRlpk24VTRdA-XndBH1oFz6lyjJoM3jXGj0vP6xOMlsNyACx4dyNZB3x6CQqDVdYIfjQmx_idMvNik7HIwrqq0bPKsOw9RreoBMmOQLTA5dpo3AVK8lceNdFLE0gLnxqSHEjDpPcL66uPmVEcUjUZuNGmsph0BYAaFBjCCaCTZAaWboKVcNDKQkCxo9jM3owCljxbUCgZebgYw8ZttdheIDxraqZ4MycUovgy_XsY4RLEg4FWxbC1ACQIAlpud-KQ8fYk3QMPUcy8Jqg68uSROUhs8FprYYIRYZZPl2dwqCcWScehbJsseWAxYNUg3ZVkrRK_X2wxvFS-g1yviIiz7jd2UKc7eIYHUFwVqKIaMZe7nmeM13JFd-YPXjQGJyOl1IjGLfGbYmMzkMi8oTIBLEjMMHmY2KAWoCOxppAz7BZXkZMy5CUvxzcABhdSIdvKQtWPRpqZxy3ysUg9bmRFxmuJ3oeHMPSP-UFvKpwIbl5BDAzqS-0",
+    "use": "enc",
+    "alg": "ML-KEM-512+A128KW",
+    "kid": "client-enc-ml-kem-512+a128kw"
+  },
+  "recipient_private_jwk": {
+    "priv": "-YKvOYnivAHqJ4aSMxOAjmg6NpzXMSv4nwoo_HPPCG6kktEC2sqqe7ddcSbrcUwjondfPR4w6rPE4uBorXNGDg",
+    "kty": "AKP",
+    "pub": "7Yt51gwA9wSztZu9DEA-AZugI7xIgspmlLqxdEO8K-SC3zUaDiM_nJgKuxQuuXVN4RA6sBC5aRG6ZtsPQnR6gQMxz8NQFDsZD6GFxOdsiDsOWmlH9eQq3gNWM7KT72Mf3DVhnXCPKDmDCPDGe2rOXXMNVrlwG2QWPFJLR_gZUGUnKYgbzStYHoRx_Ou4CLWWjSLOxvpMQNl4vUOzXVTEUgq8DaFRdJg5ZHFBwkVw_Gdkf2QBYTc18co1kDmkBVxsHwUTjqVQIVxbr7yTLKNrwfd5lULHhcNnDIGlimS5kCduuZhcK5lcXQJlG7gdqHIhIAAXt7wh_QB5eIRWV1iVACI0vysbmdIN9Ks8vGcDn8OZ6OIt8qYcWqt3dHiRcskBMlIGa5yz6uIBsJdPquM27KxJToefgwwhkuuUR1lAC4akvWucR0M5IzyMKqUchBZG9vmY5NMmMnKJ7belzuJueMFsfdmLsSnGolEfyDdZLCOmhUJpDBQHLMifitUEw_QzQneirECJzUSoROVizNueu2iLQKs_FBI4zBB5gMygvXwNDaxrEHdi0pokRlpk24VTRdA-XndBH1oFz6lyjJoM3jXGj0vP6xOMlsNyACx4dyNZB3x6CQqDVdYIfjQmx_idMvNik7HIwrqq0bPKsOw9RreoBMmOQLTA5dpo3AVK8lceNdFLE0gLnxqSHEjDpPcL66uPmVEcUjUZuNGmsph0BYAaFBjCCaCTZAaWboKVcNDKQkCxo9jM3owCljxbUCgZebgYw8ZttdheIDxraqZ4MycUovgy_XsY4RLEg4FWxbC1ACQIAlpud-KQ8fYk3QMPUcy8Jqg68uSROUhs8FprYYIRYZZPl2dwqCcWScehbJsseWAxYNUg3ZVkrRK_X2wxvFS-g1yviIiz7jd2UKc7eIYHUFwVqKIaMZe7nmeM13JFd-YPXjQGJyOl1IjGLfGbYmMzkMi8oTIBLEjMMHmY2KAWoCOxppAz7BZXkZMy5CUvxzcABhdSIdvKQtWPRpqZxy3ysUg9bmRFxmuJ3oeHMPSP-UFvKpwIbl5BDAzqS-0",
+    "use": "enc",
+    "alg": "ML-KEM-512+A128KW",
+    "kid": "client-enc-ml-kem-512+a128kw"
+  },
+  "jwe": "eyJhbGciOiJNTC1LRU0tNTEyK0ExMjhLVyIsImVuYyI6IkExMjhDQkMtSFMyNTYiLCJ0eXAiOiJKV1QiLCJraWQiOiJjbGllbnQtZW5jLW1sLWtlbS01MTIrYTEyOGt3IiwiZWsiOiJHZF9FQmJIZUdqWDVZSXY5cHVPTnYxdDFuQnNJeG9HODctQ2tscHlvVzhwZzdOWFVDdDVHQV90Y1psNzR3aFFWZExqNFBWMVlndXF6ekwwbXpzTENNSnFjY2JvRVIycTJmdVZwRFJPTUpuaTduQXpVRVdYTURJZW1tZ3NpZ3FZaHgxV3BEYW9meTNZbEtUSU9CX21BTGxJdmNQNmdsbnctRXZOUnNuMWxyS0hoQm5EdUxKZ2cxb1lIbjJuXzZJVlJXai00eVhkS0FTUkJ5ZndtT0dCOXExZTJoYnhpaDQxMS1HN1l6Q2lmVTE2WjdNSE9EaEFDdHJBOG1iVk9nNWhFeFY4QmpDZmtUTWQyRVlmOVpESkU3TU9yOXRUWGxHWm9MZzhZYVJoclRKQUFxRlZpbTlaUDFsaUF1VEhwMzRYOHk0NzNwOERnUEZSdjNmLXVBbXZoU2Z5OURpdk4tTVRkdFVURVNpeVM5Y0JMRUFXVGJlTUZGQzBrNGdFNjNBVjZhMnJrRHJzMjE5ZE9NZUVCczZrd2ZMa1l5TTVDZEpIWVNuSExzcUh6MGlDdjdUOUVCNEk1UFBIVERNU21FTnJkNTBxU21LZkFnd2I2R1gydEVIN1E1dVgtVUozZDR2SGRibDcxNWY4SkVITjB0cUw2RTVxcHg4OGZ4R2lqQ0lwUTc5WDB6bERLMkNYSXZkdXJUNktHQkxta1FraHEwSWZ2T2VuYmFuY3FELVRKbUFSRm1SRzg4WVlEdzlMdWRCTHNnMU5uOTFOR2RjQmRJNGlReXZ3eHVjSENNbEEwcTBIMmRfRTBoYU50cTBpaWdrVmxiS0daRFluMFR4dTF0N2xwSWhmSTUyamhyNDNZOEc1UEp2Vk00Z3dXcVZ5U3g2QVoxQks1cHBtZmRwd0pOdmZ3Qlhzc0xnUnV0ay02N3BBQVRrdWFteVlUV2otQW45LUlQb0RKU1pqUnNtUjRJY1VoZ3JGWU4tYkViaWkwN1R6YVdWYm9UWGktWTdWNm5LUjNYa29jVHNJM3N5aVZuRjFhcFZHRE1idndwRldKbUhodkhEemVQQWk4cFJNOGgtdlVMaXNXMlM3d3UxNGRzTUJIM3ZhQzFPYVJsNUtJbFR1WTVaTVZOUnRuRjlHdnJ0c1ZfdmNZU05ubHJuSXpOQ3BIbjBweGxZS3ppVWFqSkJSb0VlV2owa2VWUWxTRlJBTmVDeTJPRV9wYmd1cGtDVjZnWXRmR3pjQl9sMVJBOU4xUGNVQ2UwVzdVNUlvSS00UGZudWZBd042ZTZYSFdGQUJQSGFJTnp4MEhoUlhtMm5ZSWVPWEJ0OWpnYU9OQUVWVzF3RFJrYlVmZFozYlBFbU8yIn0.ds060FCUZlMxV9X21A_KPSwWKBo7cPYfQPVNTl6fRqnnNp58cu3mVg.qnu0M5dSsHzpn4WOlKuovg.e_VA_TyLDgSuZE4Z5bN6TJ66a348k7Gmyds-lm1ETAY942LXkd-r9rlf-Gw0tvFzylWTVuO6lWTNIxvyxgfxEVcUVhMWrWMVqUvY3eDTbZX5ub-vl2E3bJYhsHfAeaxpo7Z7sFO0hRJgZ9Q5hJadVU2pPLCGTMA1h4ti3DBQu7E6FB-akS1k02ffuI78Ytc2.6OZJlWNQiS-m2KExK6yOww",
+  "protected_header": {
+    "alg": "ML-KEM-512+A128KW",
+    "enc": "A128CBC-HS256",
+    "typ": "JWT",
+    "kid": "client-enc-ml-kem-512+a128kw",
+    "ek": "Gd_EBbHeGjX5YIv9puONv1t1nBsIxoG87-CklpyoW8pg7NXUCt5GA_tcZl74whQVdLj4PV1YguqzzL0mzsLCMJqccboER2q2fuVpDROMJni7nAzUEWXMDIemmgsigqYhx1WpDaofy3YlKTIOB_mALlIvcP6glnw-EvNRsn1lrKHhBnDuLJgg1oYHn2n_6IVRWj-4yXdKASRByfwmOGB9q1e2hbxih411-G7YzCifU16Z7MHODhACtrA8mbVOg5hExV8BjCfkTMd2EYf9ZDJE7MOr9tTXlGZoLg8YaRhrTJAAqFVim9ZP1liAuTHp34X8y473p8DgPFRv3f-uAmvhSfy9DivN-MTdtUTESiyS9cBLEAWTbeMFFC0k4gE63AV6a2rkDrs219dOMeEBs6kwfLkYyM5CdJHYSnHLsqHz0iCv7T9EB4I5PPHTDMSmENrd50qSmKfAgwb6GX2tEH7Q5uX-UJ3d4vHdbl715f8JEHN0tqL6E5qpx88fxGijCIpQ79X0zlDK2CXIvdurT6KGBLmkQkhq0IfvOenbancqD-TJmARFmRG88YYDw9LudBLsg1Nn91NGdcBdI4iQyvwxucHCMlA0q0H2d_E0haNtq0iigkVlbKGZDYn0Txu1t7lpIhfI52jhr43Y8G5PJvVM4gwWqVySx6AZ1BK5ppmfdpwJNvfwBXssLgRutk-67pAATkuamyYTWj-An9-IPoDJSZjRsmR4IcUhgrFYN-bEbii07TzaWVboTXi-Y7V6nKR3XkocTsI3syiVnF1apVGDMbvwpFWJmHhvHDzePAi8pRM8h-vULisW2S7wu14dsMBH3vaC1OaRl5KIlTuY5ZMVNRtnF9GvrtsV_vcYSNnlrnIzNCpHn0pxlYKziUajJBRoEeWj0keVQlSFRANeCy2OE_pbgupkCV6gYtfGzcB_l1RA9N1PcUCe0W7U5IoI-4PfnufAwN6e6XHWFABPHaINzx0HhRXm2nYIeOXBt9jgaONAEVW1wDRkbUfdZ3bPEmO2"
+  },
+  "segment_octets": {
+    "encrypted_key": 40,
+    "iv": 16,
+    "ciphertext": 144,
+    "tag": 16
+  },
+  "plaintext": "{\"iss\":\"https://as.example.test\",\"sub\":\"user-1\",\"aud\":\"outbound-client\",\"iat\":1797033600,\"exp\":1797033900,\"nonce\":\"n-0S6_WzA2Mj\"}",
+  "intermediate": {
+    "description": "",
+    "kem_shared_secret_hex": "04a46bec644b9880a39269ca60b9a6a7f7427b7b6198290a51d08826c794c442",
+    "kmac_input_x_hex": "000000114d4c2d4b454d2d3531322b413132384b5700000080",
+    "kmac_customization": "",
+    "kmac_output_octets": 16,
+    "derived_key_hex": "3377be914fbbb916633e23d590b82210",
+    "derived_key_is": "the AES Key Wrap KEK (RFC 3394) that unwraps the JWE Encrypted Key"
+  },
+  "expect_by_mode": {
+    "development": "decrypts",
+    "product": "fails"
+  },
+  "note": "product mode sends AES-CBC-HMAC only with crypto.allowCbcJwe on; the harness reports iya-sts's own decryption policy for the mode"
+}

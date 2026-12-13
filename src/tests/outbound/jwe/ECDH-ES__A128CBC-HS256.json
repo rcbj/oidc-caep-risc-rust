@@ -1,0 +1,47 @@
+{
+  "alg": "ECDH-ES",
+  "enc": "A128CBC-HS256",
+  "description": "ECDH-ES direct (Concat KDF), P-256, enc A128CBC-HS256",
+  "recipient_public_jwk": {
+    "kty": "EC",
+    "x": "WuWQ8_fKK3zX8euB4mpR3K7qC3VFh-F-jTpmE7IioQI",
+    "y": "nLEx_DLiCqGhXG0W8OhKD9V2FTQa_iYoGHtm9L4lGK4",
+    "crv": "P-256",
+    "use": "enc",
+    "kid": "client-enc-ec-P-256"
+  },
+  "recipient_private_jwk": {
+    "kty": "EC",
+    "x": "WuWQ8_fKK3zX8euB4mpR3K7qC3VFh-F-jTpmE7IioQI",
+    "y": "nLEx_DLiCqGhXG0W8OhKD9V2FTQa_iYoGHtm9L4lGK4",
+    "crv": "P-256",
+    "d": "er7mxIgPMJJgE8scm0bcONwp7vZBFg47buwlKDbDhaE",
+    "use": "enc",
+    "kid": "client-enc-ec-P-256"
+  },
+  "jwe": "eyJhbGciOiJFQ0RILUVTIiwiZW5jIjoiQTEyOENCQy1IUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImNsaWVudC1lbmMtZWMtUC0yNTYiLCJlcGsiOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiI4S2pSaGROM3FhRnFzM1JNTnRwLXhZSEZCUmZnZEtwQ0huTWFuamdqRFAwIiwieSI6Ilo3WkJrX3Joc3pFTXJIOER2Yzl0ci1HVENzWHkzNks2V2JsbTZyX2pNNnMifX0..3ZjLspa4Anpuj-Rf5Astnw.KY5vYx960jJrlKenlzrZBE_eG6sOV6I6y-FmYhI2alUYHq9iMMtb_HAGuNkwO_pNnDn1BRTxldjZxg6Z7g-orn60gMxy1Z2v90MD1FDTn6BH2mMazTKK9qD1TETUF6odFt4puiTKvOtQfEjVszKDdo0mqpB7L_oZ43l_sDiFlVDEOLQARL2lunaA0i3ChZXZ.EULdyq2QW29ghq3okvasIQ",
+  "protected_header": {
+    "alg": "ECDH-ES",
+    "enc": "A128CBC-HS256",
+    "typ": "JWT",
+    "kid": "client-enc-ec-P-256",
+    "epk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "8KjRhdN3qaFqs3RMNtp-xYHFBRfgdKpCHnManjgjDP0",
+      "y": "Z7ZBk_rhszEMrH8Dvc9tr-GTCsXy36K6Wblm6r_jM6s"
+    }
+  },
+  "segment_octets": {
+    "encrypted_key": 0,
+    "iv": 16,
+    "ciphertext": 144,
+    "tag": 16
+  },
+  "plaintext": "{\"iss\":\"https://as.example.test\",\"sub\":\"user-1\",\"aud\":\"outbound-client\",\"iat\":1797033600,\"exp\":1797033900,\"nonce\":\"n-0S6_WzA2Mj\"}",
+  "expect_by_mode": {
+    "development": "decrypts",
+    "product": "fails"
+  },
+  "note": "product mode sends AES-CBC-HMAC only with crypto.allowCbcJwe on; the harness reports iya-sts's own decryption policy for the mode"
+}

@@ -1,0 +1,34 @@
+{
+  "alg": "HPKE-14",
+  "enc": null,
+  "description": "HPKE-14 HPKE Integrated Encryption (no enc; IV and tag segments empty)",
+  "recipient_public_jwk": {
+    "kty": "AKP",
+    "pub": "jMANZ2JAowKlKvPJCWAKIWKpDEykoADJ0VpxJTzMZRsAW_CJl4sXeHg308w0hBHAAgobpYkQ2SOIJCcMJAkhbdseiESb9zYGmcqFCAsQc4HI_1Fla9UI30wZObCuMSCfswB-rhWrTeo365dIDXklnFajeyBC4GtwaFFlFHQDbDPOwOihPTFk0RKCJAy4VxuffBuG6xAMu9BuT8ZdOKcuGZgMEDOAAgHAr3GYHGWVB8pbM_Jg0RSYp-qFE2WWMNBGdeONBJjLZzrKC7aEj2o-XYYZ91RdGLgBTDFwxpA0itsF1yeH9JRqGVAL-LGG59dsKEqY_PEQhjaaQ8ReE4kaDNLJWDc3JKNIiTUmrIebx_RxfEokN4JNvofJm6uq8gR5muonp3LHhnhcU8RKsbpwQew_KcVMfAqZD5u4rpJk_1tfxnR18MO-0BSToLijWxdzcqsZ9xwNjYp4UxGbm0zNqXTHfqECPtybn7KPn0m28ntBqnxW0bchgjUJtvjKgEyg0-cuvRuLmNEm_FSr5_JmNUOLRCJfkHMj2gCbJUs14nm4IAldSod5uUcN_FS1sIC5RJQpsjtf0yW8nvc9F9dDDZySxMs9mrobXQYoK4aOtegGcrnDYUVfbZpCucjLIoAQ2MOlIUuJhqy6VuJeRNWdPry42XBwc-ZWt0SsgvWRXhx8hoUVsQNCDeFjFnnBWJII0VRG2ly0gHcZ5oo2o9KgC_Jn1Pa5wsN6N1FOT3GBxaVsdUHDr5Oe0qLCMCZCNBZFW4GNpTdCgBOkm2JdOzzLauCE57hV7zlKxNvHOgQMubOxvEJPS8mc4vhtFde8-ShZjqI92qNjm8llMnlXR1mneZVSDgd0SfxkXsuLj1mCRTRc26aXSTZMhNJSyQut8BamngSEAOeGRSQW_wiS6VcDETBAK0wdJrlVQhYgKGO932m1KuVFdDRQ4ap_71hQqfeL7lWCbzB1IWKh3-WFH4QvsAl51odW8NwsPkIdXCWTPJCChTNVXXGQysLLlnUmK6Ussb30GmwrDU4WguLSz6s0L6pYuD6QbkufEki1O32mq2I",
+    "use": "enc",
+    "alg": "HPKE-14",
+    "kid": "client-enc-hpke-14"
+  },
+  "recipient_private_jwk": {
+    "priv": "8d_FgiEGUrJmu1gBHHRoK4LlcNA4yoohQrSB07ujXGeJKRgL1E3_0lsoJWveQ7hkLAqkHOdwHflYE_A1SiDilg",
+    "kty": "AKP",
+    "pub": "jMANZ2JAowKlKvPJCWAKIWKpDEykoADJ0VpxJTzMZRsAW_CJl4sXeHg308w0hBHAAgobpYkQ2SOIJCcMJAkhbdseiESb9zYGmcqFCAsQc4HI_1Fla9UI30wZObCuMSCfswB-rhWrTeo365dIDXklnFajeyBC4GtwaFFlFHQDbDPOwOihPTFk0RKCJAy4VxuffBuG6xAMu9BuT8ZdOKcuGZgMEDOAAgHAr3GYHGWVB8pbM_Jg0RSYp-qFE2WWMNBGdeONBJjLZzrKC7aEj2o-XYYZ91RdGLgBTDFwxpA0itsF1yeH9JRqGVAL-LGG59dsKEqY_PEQhjaaQ8ReE4kaDNLJWDc3JKNIiTUmrIebx_RxfEokN4JNvofJm6uq8gR5muonp3LHhnhcU8RKsbpwQew_KcVMfAqZD5u4rpJk_1tfxnR18MO-0BSToLijWxdzcqsZ9xwNjYp4UxGbm0zNqXTHfqECPtybn7KPn0m28ntBqnxW0bchgjUJtvjKgEyg0-cuvRuLmNEm_FSr5_JmNUOLRCJfkHMj2gCbJUs14nm4IAldSod5uUcN_FS1sIC5RJQpsjtf0yW8nvc9F9dDDZySxMs9mrobXQYoK4aOtegGcrnDYUVfbZpCucjLIoAQ2MOlIUuJhqy6VuJeRNWdPry42XBwc-ZWt0SsgvWRXhx8hoUVsQNCDeFjFnnBWJII0VRG2ly0gHcZ5oo2o9KgC_Jn1Pa5wsN6N1FOT3GBxaVsdUHDr5Oe0qLCMCZCNBZFW4GNpTdCgBOkm2JdOzzLauCE57hV7zlKxNvHOgQMubOxvEJPS8mc4vhtFde8-ShZjqI92qNjm8llMnlXR1mneZVSDgd0SfxkXsuLj1mCRTRc26aXSTZMhNJSyQut8BamngSEAOeGRSQW_wiS6VcDETBAK0wdJrlVQhYgKGO932m1KuVFdDRQ4ap_71hQqfeL7lWCbzB1IWKh3-WFH4QvsAl51odW8NwsPkIdXCWTPJCChTNVXXGQysLLlnUmK6Ussb30GmwrDU4WguLSz6s0L6pYuD6QbkufEki1O32mq2I",
+    "use": "enc",
+    "alg": "HPKE-14",
+    "kid": "client-enc-hpke-14"
+  },
+  "jwe": "eyJhbGciOiJIUEtFLTE0IiwidHlwIjoiSldUIiwia2lkIjoiY2xpZW50LWVuYy1ocGtlLTE0In0.r7-dv_96LeGiHuiEZWOAexqoq0lQFjl9KNySyhzN0nxaspJuPttz27w1QYYHdeib48K9S5IIP-PfAlNfP9YHRuroHKZfTStiRc7QYL37MXp64qlhp010tXMw-zbNgJg7UecLaE2R1aaFPnIKxvzDS-LUPXcXpTTUTOSd9khioV_MxEULN8rRQMqIbkpy8N_IPxSbBLSEIPSLxc6mqguGg91LeA-IxBKMdlbm6F53RdufpUfuQpb5A8W_OhRsEdDcKaZBKm59fPkfqJmyfVxXCly8PtnD4XdSnU-U5gDXxDxz9tPmRfgVIpc6m9Oty2iHh66r80SoMxkDuX_nL5gDtr9dvlebsp2OPpR9PlcKiJhEWYzAEptTRwD-7UejletVvcRj9otSFRogHHlaTZhhroX1aJAsQypmkZHukIhS6tTN8JdeYlBtKse3zwGvo8zvCxVGPd-W8rGDCfL61l6swp7eevrKclIQ6os9ZT2zF6CTb12TNq_8lfn3Cydwle6HBtokVMngB4Kn5CGbyrkgCpJZgQlZUaXPJJCYgtlJiiP8_dECs-akf7lD_rJzSGNwwlkhFeUyXc18JEKIS8Puz-dSx04djICYa5K_0mKGj7B1SixnGsXFo4OfynCsIUJD4NucydO4MkBfy2SDJQNQYoJWEH5K6Lll5dyO7UQkXfd_NWlNLcV5Dm7jvnrFyexQGaYu8k4n_rejqlTVQ4dBm6H-a8IXcvcCLotjik_qj7_xM52qHv5CqM5wbSGwbULcquN3Lr_bIoyXAf2YC9rlZqpn5z7SS4QChxCY6btqOs0t0yO_y_0wmfx9Rv25rNlpPLTrde3yUMuFU0j5N6WMz3V_4Sq8OE47PbDWjeiHQ9_yHEDUV9bWTVV6_robFkS7gtB7yTGzVU_0eNWxnG8ICPEFJSf3AMrj2sugKQaaByn3F3Y6kxkQASZbj9B6TL_kHhDEmHEmlExWqUyx5lrSb_Hu7yjv1W-Fyu-tTdz6pAFdGl345ry5XSPEuLjbsfdQ..F5r4FRCmXTxNz-8ZWKINixoser0QZG95hBt0uw1CdB0tm2JeFqF0UZhsIOb_qagKpjd6OAtS80P_CbYsWJSIXG0qyh3ICl32WG2hY-4MWbi6FbIaT0RTzpJDC_M6zMI5xz93PVjiGCx_BSQCfZymBF5Y_L9RNq2mm7g2eNW5XXRGu7Q3fM08dpmSwEmPkwwYIQ.",
+  "protected_header": {
+    "alg": "HPKE-14",
+    "typ": "JWT",
+    "kid": "client-enc-hpke-14"
+  },
+  "segment_octets": {
+    "encrypted_key": 768,
+    "iv": 0,
+    "ciphertext": 145,
+    "tag": 0
+  },
+  "plaintext": "{\"iss\":\"https://as.example.test\",\"sub\":\"user-1\",\"aud\":\"outbound-client\",\"iat\":1797033600,\"exp\":1797033900,\"nonce\":\"n-0S6_WzA2Mj\"}",
+  "expect": "decrypts"
+}

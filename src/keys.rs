@@ -2,10 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 use hmac::{Hmac, KeyInit, Mac};
-use rsa::pkcs1::DecodeRsaPrivateKey;
-use rsa::pkcs8::DecodePrivateKey;
-use rsa::signature::{RandomizedSigner, SignatureEncoding};
-use rsa::RsaPrivateKey;
 use sha2::{Sha256, Sha384, Sha512};
 
 use crate::error::OidcError;
@@ -15,10 +11,8 @@ type HmacSha256 = Hmac<Sha256>;
 type HmacSha384 = Hmac<Sha384>;
 type HmacSha512 = Hmac<Sha512>;
 
-#[derive(Clone)]
-pub enum PrivateKey {
-    Rsa(RsaPrivateKey),
-}
+/// A client signing key (`private_key_jwt`, DPoP): any type `sigsign` signs with.
+pub type PrivateKey = crate::sigsign::SigningKey;
 
 /// Every asymmetric JWS algorithm this crate verifies (ID tokens, signed UserInfo, SETs):
 /// RSA, ECDSA on P-256/P-384/P-521/secp256k1, EdDSA on Ed25519 and Ed448, ML-DSA,
@@ -46,35 +40,24 @@ pub fn kty_for(alg: &str) -> Option<&'static str> {
     crate::sigalg::key_type(alg)
 }
 
-pub fn load_private_key(pem_text: &str, alg: &str) -> Result<PrivateKey, OidcError> {
-    if !matches!(alg, "RS256" | "RS384" | "RS512" | "PS256" | "PS384" | "PS512") {
-        return Err(OidcError::new("config", format!("the private key could not be read as {alg}: unsupported algorithm")));
+/// Reads a private key (PEM: PKCS #8, SEC 1 or PKCS #1; or a private JWK as JSON)
+/// and checks it fits `alg` when one is named. Returns the key and the JWK's
+/// `kid`, if it had one.
+pub fn load_private_key(text: &str, alg: &str) -> Result<(PrivateKey, Option<String>), OidcError> {
+    let key = PrivateKey::from_text(text).map_err(|err| OidcError::new("config", format!("the private key could not be read: {err}")))?;
+    if !alg.is_empty() {
+        key.check_alg(alg).map_err(|err| OidcError::new("config", format!("privateKeyAlg: {err}")))?;
     }
-    let key = RsaPrivateKey::from_pkcs8_pem(pem_text)
-        .or_else(|_| RsaPrivateKey::from_pkcs1_pem(pem_text))
-        .map_err(|err| OidcError::new("config", format!("the private key could not be read as {alg}: {err}")))?;
-    Ok(PrivateKey::Rsa(key))
+    let kid = if text.trim_start().starts_with('{') {
+        serde_json::from_str::<serde_json::Value>(text.trim()).ok().and_then(|v| v.get("kid").and_then(|k| k.as_str()).map(str::to_string))
+    } else {
+        None
+    };
+    Ok((key, kid))
 }
 
 pub fn sign_jws(key: &PrivateKey, alg: &str, input: &[u8]) -> Result<Vec<u8>, OidcError> {
-    let PrivateKey::Rsa(private) = key;
-    let mut rng = rand::rng();
-    let bytes = if alg.starts_with("RS") {
-        match hash_name(alg) {
-            "sha384" => rsa::pkcs1v15::SigningKey::<Sha384>::new(private.clone()).sign_with_rng(&mut rng, input).to_vec(),
-            "sha512" => rsa::pkcs1v15::SigningKey::<Sha512>::new(private.clone()).sign_with_rng(&mut rng, input).to_vec(),
-            _ => rsa::pkcs1v15::SigningKey::<Sha256>::new(private.clone()).sign_with_rng(&mut rng, input).to_vec(),
-        }
-    } else if alg.starts_with("PS") {
-        match hash_name(alg) {
-            "sha384" => rsa::pss::SigningKey::<Sha384>::new(private.clone()).sign_with_rng(&mut rng, input).to_vec(),
-            "sha512" => rsa::pss::SigningKey::<Sha512>::new(private.clone()).sign_with_rng(&mut rng, input).to_vec(),
-            _ => rsa::pss::SigningKey::<Sha256>::new(private.clone()).sign_with_rng(&mut rng, input).to_vec(),
-        }
-    } else {
-        return Err(OidcError::new("protocol", "the client assertion could not be signed: unsupported algorithm"));
-    };
-    Ok(bytes)
+    key.sign(alg, input).map_err(|err| OidcError::new("protocol", format!("the client assertion could not be signed: {err}")))
 }
 
 /// Verifies a JWS signature with one public JWK. The key's type, curve and (for AKP
