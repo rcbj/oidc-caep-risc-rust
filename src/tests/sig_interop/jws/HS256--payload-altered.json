@@ -1,0 +1,42 @@
+{
+  "alg": "HS256",
+  "variant": null,
+  "description": "HMAC SHA-256 with a 64-octet client secret (RFC 7518 3.2) — NEGATIVE: payload changed (jti) after signing; signature unchanged",
+  "jwks": {
+    "keys": [
+      {
+        "kty": "oct",
+        "kid": "sigvec-hs256",
+        "alg": "HS256",
+        "use": "sig",
+        "k": "my3IeEEPtkrc1V3dEkI45dna300mHiQR9N6q8EL8WGnXwdemf4EMgWjAtBNkbdTsmzlESa2yhiaDp2LcH-TG9g"
+      }
+    ]
+  },
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6InNlY2V2ZW50K2p3dCIsImtpZCI6InNpZ3ZlYy1oczI1NiJ9.eyJpc3MiOiJodHRwczovL3N0cy5leGFtcGxlLnRlc3QvcmVhbG1zL2ludGVyb3AiLCJhdWQiOiJodHRwczovL3JlY2VpdmVyLmV4YW1wbGUudGVzdC9zc2YiLCJpYXQiOjE3OTcwMzM2MDAsImp0aSI6InNpZ3ZlYy1IUzI1Ni0xLWFsdGVyZWQiLCJzdWJfaWQiOnsiZm9ybWF0IjoiZW1haWwiLCJlbWFpbCI6InVzZXJAZXhhbXBsZS50ZXN0In0sImV2ZW50cyI6eyJodHRwczovL3NjaGVtYXMub3BlbmlkLm5ldC9zZWNldmVudC9jYWVwL2V2ZW50LXR5cGUvc2Vzc2lvbi1yZXZva2VkIjp7ImV2ZW50X3RpbWVzdGFtcCI6MTc5NzAzMzYwMCwiaW5pdGlhdGluZ19lbnRpdHkiOiJwb2xpY3kiLCJyZWFzb25fYWRtaW4iOnsiZW4iOiJJbnRlcm9wIHRlc3QgdmVjdG9yIn19fX0.hqxExFcfnbBrMx0Iim7KsbyVZEXm1asS-WOghwQbzRY",
+  "payload": {
+    "iss": "https://sts.example.test/realms/interop",
+    "aud": "https://receiver.example.test/ssf",
+    "iat": 1797033600,
+    "jti": "sigvec-HS256-1-altered",
+    "sub_id": {
+      "format": "email",
+      "email": "user@example.test"
+    },
+    "events": {
+      "https://schemas.openid.net/secevent/caep/event-type/session-revoked": {
+        "event_timestamp": 1797033600,
+        "initiating_entity": "policy",
+        "reason_admin": {
+          "en": "Interop test vector"
+        }
+      }
+    }
+  },
+  "header": {
+    "alg": "HS256",
+    "typ": "secevent+jwt",
+    "kid": "sigvec-hs256"
+  },
+  "expect": "invalid"
+}

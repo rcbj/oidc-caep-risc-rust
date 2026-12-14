@@ -35,7 +35,7 @@ use crate::value::JsonMap;
 use crate::{AuthorizeOptions, Login, MemorySessionStore, ReceiverOptions, RelyingParty, SessionStore, SignalsReceiver};
 
 const CLIENT: &str = "oidc-caep-risc-rust-demo";
-const SECRET: &str = "test-secret";
+const SECRET: &str = "test-secret-at-least-sixty-four-octets-long-for-hs256-hs384-hs512";
 const USERS: usize = 8;
 
 fn now() -> f64 {

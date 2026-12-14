@@ -1,0 +1,42 @@
+{
+  "alg": "HS512",
+  "variant": null,
+  "description": "HMAC SHA-512 with a 64-octet client secret — NEGATIVE: verified against a different key of the same algorithm under the same kid",
+  "jwks": {
+    "keys": [
+      {
+        "kty": "oct",
+        "kid": "sigvec-hs512",
+        "alg": "HS512",
+        "use": "sig",
+        "k": "fDNm-_wTS10EEw-loJmDWaold_YaGcyAwyTEYrwRhHKv_Jyv5erYemlUljOlLWmSMWAtjAyrTE6Nn-FEibgarQ"
+      }
+    ]
+  },
+  "token": "eyJhbGciOiJIUzUxMiIsInR5cCI6InNlY2V2ZW50K2p3dCIsImtpZCI6InNpZ3ZlYy1oczUxMiJ9.eyJpc3MiOiJodHRwczovL3N0cy5leGFtcGxlLnRlc3QvcmVhbG1zL2ludGVyb3AiLCJhdWQiOiJodHRwczovL3JlY2VpdmVyLmV4YW1wbGUudGVzdC9zc2YiLCJpYXQiOjE3OTcwMzM2MDAsImp0aSI6InNpZ3ZlYy1IUzUxMi0zIiwic3ViX2lkIjp7ImZvcm1hdCI6ImVtYWlsIiwiZW1haWwiOiJ1c2VyQGV4YW1wbGUudGVzdCJ9LCJldmVudHMiOnsiaHR0cHM6Ly9zY2hlbWFzLm9wZW5pZC5uZXQvc2VjZXZlbnQvY2FlcC9ldmVudC10eXBlL3Nlc3Npb24tcmV2b2tlZCI6eyJldmVudF90aW1lc3RhbXAiOjE3OTcwMzM2MDAsImluaXRpYXRpbmdfZW50aXR5IjoicG9saWN5IiwicmVhc29uX2FkbWluIjp7ImVuIjoiSW50ZXJvcCB0ZXN0IHZlY3RvciJ9fX19.TL3nqZ0XpTBAQB6FeIzUFA55SjlYf4CB7fO13AMu-NbXyhJi6o1CGGl_8HoS2ipXLLFerV4w_R8xjMWqC8J9wA",
+  "payload": {
+    "iss": "https://sts.example.test/realms/interop",
+    "aud": "https://receiver.example.test/ssf",
+    "iat": 1797033600,
+    "jti": "sigvec-HS512-3",
+    "sub_id": {
+      "format": "email",
+      "email": "user@example.test"
+    },
+    "events": {
+      "https://schemas.openid.net/secevent/caep/event-type/session-revoked": {
+        "event_timestamp": 1797033600,
+        "initiating_entity": "policy",
+        "reason_admin": {
+          "en": "Interop test vector"
+        }
+      }
+    }
+  },
+  "header": {
+    "alg": "HS512",
+    "typ": "secevent+jwt",
+    "kid": "sigvec-hs512"
+  },
+  "expect": "invalid"
+}

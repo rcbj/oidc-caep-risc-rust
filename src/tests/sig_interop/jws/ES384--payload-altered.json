@@ -1,0 +1,44 @@
+{
+  "alg": "ES384",
+  "variant": null,
+  "description": "ECDSA P-384 SHA-384, R||S 96 octets — NEGATIVE: payload changed (jti) after signing; signature unchanged",
+  "jwks": {
+    "keys": [
+      {
+        "kty": "EC",
+        "x": "oeQcDpCh5bGT2Uq7F4EdNKvyxMH-iDSz4u1hPLkm8_EBO2VPF_OnFREl6XDAvNcF",
+        "y": "wU5SRJE2qLUdeaUE3VPpnO6QH29kiWnh305KzEs2gAUPjiC6PBbkvV3_PZ9ki1an",
+        "crv": "P-384",
+        "kid": "sigvec-es384",
+        "alg": "ES384",
+        "use": "sig"
+      }
+    ]
+  },
+  "token": "eyJhbGciOiJFUzM4NCIsInR5cCI6InNlY2V2ZW50K2p3dCIsImtpZCI6InNpZ3ZlYy1lczM4NCJ9.eyJpc3MiOiJodHRwczovL3N0cy5leGFtcGxlLnRlc3QvcmVhbG1zL2ludGVyb3AiLCJhdWQiOiJodHRwczovL3JlY2VpdmVyLmV4YW1wbGUudGVzdC9zc2YiLCJpYXQiOjE3OTcwMzM2MDAsImp0aSI6InNpZ3ZlYy1FUzM4NC0xMS1hbHRlcmVkIiwic3ViX2lkIjp7ImZvcm1hdCI6ImVtYWlsIiwiZW1haWwiOiJ1c2VyQGV4YW1wbGUudGVzdCJ9LCJldmVudHMiOnsiaHR0cHM6Ly9zY2hlbWFzLm9wZW5pZC5uZXQvc2VjZXZlbnQvY2FlcC9ldmVudC10eXBlL3Nlc3Npb24tcmV2b2tlZCI6eyJldmVudF90aW1lc3RhbXAiOjE3OTcwMzM2MDAsImluaXRpYXRpbmdfZW50aXR5IjoicG9saWN5IiwicmVhc29uX2FkbWluIjp7ImVuIjoiSW50ZXJvcCB0ZXN0IHZlY3RvciJ9fX19.8jIceg5TffEPFJaamiiOLgeYKjDLFNgDc-5eBLmJb7qdTy8xfTIgdVVcWGSXbHExAY0qawwPM38A_aja6UBF2wbhh-9aYrVVQ0ghWOFNy-CwwnlMldEcVuaVm75lbNhS",
+  "payload": {
+    "iss": "https://sts.example.test/realms/interop",
+    "aud": "https://receiver.example.test/ssf",
+    "iat": 1797033600,
+    "jti": "sigvec-ES384-11-altered",
+    "sub_id": {
+      "format": "email",
+      "email": "user@example.test"
+    },
+    "events": {
+      "https://schemas.openid.net/secevent/caep/event-type/session-revoked": {
+        "event_timestamp": 1797033600,
+        "initiating_entity": "policy",
+        "reason_admin": {
+          "en": "Interop test vector"
+        }
+      }
+    }
+  },
+  "header": {
+    "alg": "ES384",
+    "typ": "secevent+jwt",
+    "kid": "sigvec-es384"
+  },
+  "expect": "invalid"
+}

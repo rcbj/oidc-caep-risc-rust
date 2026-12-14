@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256, Sha384, Sha512};
 use crate::b64::{b64url_decode, b64url_encode};
 use crate::error::OidcError;
 use crate::http::send;
-use crate::keys::{kty_for, public_key_from_jwk, verify_hmac, verify_signature};
+use crate::keys::{kty_for, verify_hmac, verify_signature};
 use crate::value::{as_f64, as_map_owned, contains_str, map_str, sprint, JsonMap};
 
 const NOT_ID: &[&str] = &[
@@ -30,14 +30,53 @@ pub fn same_text(left: &str, right: &str) -> bool {
     left.bytes().zip(right.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
-/// The left half of the digest the algorithm names, base64url, no padding.
+/// The hash behind `at_hash`, `c_hash` and `s_hash` for an ID Token's `alg`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClaimHash {
+    Sha256,
+    Sha384,
+    Sha512,
+    /// SHAKE256 with a 114-octet output (ML-DSA-87-Ed448).
+    Shake256x114,
+}
+
+/// An explicit table, never a rule on the digits in the name: no standard names
+/// the hash for the post-quantum and composite algorithms, so this is the one
+/// iya-sts uses (sig-interop-vectors SPEC.md, addendum of 2026-12-12). EdDSA is
+/// SHA-512 on both curves, as iya-sts does. `Ed25519` (which iya-sts never puts
+/// in a JWS) keeps SHA-512, as before.
+pub(crate) fn claim_hash(alg: &str) -> ClaimHash {
+    match alg {
+        "RS256" | "PS256" | "ES256" | "HS256" | "ES256K" => ClaimHash::Sha256,
+        "RS384" | "PS384" | "ES384" | "HS384" => ClaimHash::Sha384,
+        "RS512" | "PS512" | "ES512" | "HS512" => ClaimHash::Sha512,
+        "EdDSA" | "Ed25519" => ClaimHash::Sha512,
+        "ML-DSA-44" => ClaimHash::Sha256,
+        "ML-DSA-65" => ClaimHash::Sha384,
+        "ML-DSA-87" => ClaimHash::Sha512,
+        "SLH-DSA-SHA2-128s" | "SLH-DSA-SHAKE-128s" => ClaimHash::Sha256,
+        "ML-DSA-44-ES256" | "ML-DSA-65-ES256" => ClaimHash::Sha256,
+        "ML-DSA-65-ES384" | "ML-DSA-87-ES384" => ClaimHash::Sha384,
+        "ML-DSA-44-Ed25519" | "ML-DSA-65-Ed25519" => ClaimHash::Sha512,
+        "ML-DSA-87-Ed448" => ClaimHash::Shake256x114,
+        _ => ClaimHash::Sha256,
+    }
+}
+
+/// The left half of the digest the algorithm's table entry names, base64url, no padding.
 pub fn hash_claim(value: &str, alg: &str) -> String {
-    let full: Vec<u8> = if alg == "EdDSA" || alg == "Ed25519" || alg.contains("512") {
-        Sha512::digest(value.as_bytes()).to_vec()
-    } else if alg.contains("384") {
-        Sha384::digest(value.as_bytes()).to_vec()
-    } else {
-        Sha256::digest(value.as_bytes()).to_vec()
+    let full: Vec<u8> = match claim_hash(alg) {
+        ClaimHash::Sha256 => Sha256::digest(value.as_bytes()).to_vec(),
+        ClaimHash::Sha384 => Sha384::digest(value.as_bytes()).to_vec(),
+        ClaimHash::Sha512 => Sha512::digest(value.as_bytes()).to_vec(),
+        ClaimHash::Shake256x114 => {
+            use shake::{ExtendableOutput, Update, XofReader};
+            let mut xof = shake::Shake256::default();
+            xof.update(value.as_bytes());
+            let mut out = vec![0u8; 114];
+            xof.finalize_xof().read(&mut out);
+            out
+        }
     };
     b64url_encode(&full[..full.len() / 2])
 }
@@ -117,12 +156,23 @@ fn candidates<'a>(jwks: &'a [JsonMap], alg: &str, kid: &str) -> Vec<&'a JsonMap>
         .collect()
 }
 
-fn signature_ok(token: &str, alg: &str, jwks: &[JsonMap], secret: &str) -> Result<bool, OidcError> {
+/// The signature step of `validate_id_token`: HMAC with the client secret's octets (at least
+/// the hash's 32/48/64, refused before any MAC is computed), or
+/// a published key of the algorithm's type.
+pub(crate) fn signature_ok(token: &str, alg: &str, jwks: &[JsonMap], secret: &[u8]) -> Result<bool, OidcError> {
     let parts: Vec<&str> = token.split('.').collect();
     let signing = format!("{}.{}", parts[0], parts[1]);
     let sig = b64url_decode(parts[2], "signature").map_err(|err| OidcError::new("signature", format!("the ID token is not a compact JWS: {err}")))?;
     if alg.starts_with("HS") {
-        return Ok(verify_hmac(secret.as_bytes(), alg, signing.as_bytes(), &sig));
+        // RFC 7518 section 3.2: the key must be at least as long as the hash output.
+        let needed = match alg { "HS384" => 48, "HS512" => 64, _ => 32 };
+        if secret.len() < needed {
+            return Err(OidcError::new(
+                "signature",
+                format!("the ID token was refused: the client secret is {} octets; {alg} needs at least {needed} (RFC 7518 section 3.2)", secret.len()),
+            ));
+        }
+        return Ok(verify_hmac(secret, alg, signing.as_bytes(), &sig));
     }
     let header = decode_part(token, 0, "header")?;
     let kid = header.get("kid").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -131,10 +181,7 @@ fn signature_ok(token: &str, alg: &str, jwks: &[JsonMap], secret: &str) -> Resul
         return Err(OidcError::new("signature", "signature verification failed: no applicable key"));
     }
     for jwk in keys {
-        let Ok(key) = public_key_from_jwk(jwk) else {
-            continue;
-        };
-        if verify_signature(&key, alg, signing.as_bytes(), &sig) {
+        if verify_signature(jwk, alg, signing.as_bytes(), &sig) {
             return Ok(true);
         }
     }
@@ -186,7 +233,7 @@ pub fn validate_id_token(token: &str, checks: &TokenChecks) -> Result<JsonMap, O
         return Err(OidcError::new("config", format!("{alg} ID tokens need the client secret")));
     }
     let payload = decode_part(token, 1, "payload")?;
-    let ok = signature_ok(token, &alg, &checks.jwks, &checks.client_secret)?;
+    let ok = signature_ok(token, &alg, &checks.jwks, checks.client_secret.as_bytes())?;
     if !ok {
         return Err(OidcError::new("signature", "the ID token was refused: signature verification failed"));
     }

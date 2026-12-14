@@ -1,0 +1,43 @@
+{
+  "alg": "PS384",
+  "variant": null,
+  "description": "RSASSA-PSS SHA-384, MGF1 SHA-384, salt 48, RSA-3072 — NEGATIVE: payload changed (jti) after signing; signature unchanged",
+  "jwks": {
+    "keys": [
+      {
+        "kty": "RSA",
+        "n": "rLDoHEHxsSMu8FJC69Z9kr02bGjvU5NGuPwR5XXdMtz0WsEtqHtuiv7Ugz_SJFXZOIHyyCJNs74-l52lbkKXW9Z11A4sf53bP4ZQti4ZrB65zcXw-6JJhPcdkXulRQB-EVVTkalBVU02IjXeeWKqnvvHdZcvPR6amdHEKqdipEPSBp83dyqCxaYtXigfbpwMArMIMl0cpoySOwAdCfJhgki1AP65CmbhexVzexeA8j8uc1Pnr5pq2FLArnHcleD0gx71CKfoeQeUZmV0IafVlg45VNHMN524Scty1h4lDVM458-5RdW3CrlhGNqyU7rCNsKy3413F562I-fgY1njawgNno4dVTTIfl58JCBm7n_1loASyQlxWUzWtCKRsUU-ZgqXmTQi7DZkX5gBeRfh95NGvP0fhvMvO2KBbzDc59eZVsDo0U5yUFx5gsnqr8y6-sPdDjWq4yzPyeOtovyLte-LhaEcWRhAvJ1AXj5F_N4uTl7scZHb7wz1yvpS3ux7",
+        "e": "AQAB",
+        "kid": "sigvec-ps384",
+        "alg": "PS384",
+        "use": "sig"
+      }
+    ]
+  },
+  "token": "eyJhbGciOiJQUzM4NCIsInR5cCI6InNlY2V2ZW50K2p3dCIsImtpZCI6InNpZ3ZlYy1wczM4NCJ9.eyJpc3MiOiJodHRwczovL3N0cy5leGFtcGxlLnRlc3QvcmVhbG1zL2ludGVyb3AiLCJhdWQiOiJodHRwczovL3JlY2VpdmVyLmV4YW1wbGUudGVzdC9zc2YiLCJpYXQiOjE3OTcwMzM2MDAsImp0aSI6InNpZ3ZlYy1QUzM4NC04LWFsdGVyZWQiLCJzdWJfaWQiOnsiZm9ybWF0IjoiZW1haWwiLCJlbWFpbCI6InVzZXJAZXhhbXBsZS50ZXN0In0sImV2ZW50cyI6eyJodHRwczovL3NjaGVtYXMub3BlbmlkLm5ldC9zZWNldmVudC9jYWVwL2V2ZW50LXR5cGUvc2Vzc2lvbi1yZXZva2VkIjp7ImV2ZW50X3RpbWVzdGFtcCI6MTc5NzAzMzYwMCwiaW5pdGlhdGluZ19lbnRpdHkiOiJwb2xpY3kiLCJyZWFzb25fYWRtaW4iOnsiZW4iOiJJbnRlcm9wIHRlc3QgdmVjdG9yIn19fX0.M8IiF2pLfmeyIxwTfAXEQURNpoUgsrDNAk7iQ70fNBGxFkeP_HaIzhlKUgMnGWT77Bd88GehfZpsXtxr6DlnV1CD7Qg1cPgfoLEtogoHeDQ31ba8pClcIZ7sLwLtjJyMAFz0mQ7luaAzKJyXN8YtxrMeCYEaHh0-VpWFUEx66oSKLmG8-k5KVFjw6_lRBPVox9EeDXgc13o8-Yu1HkBD533Fq8azJAUCZLoOGmhozbZ2UsdK4-pM_E00A4YKlWdx__V_nALAOuTPB8fcncQeVyUrBzhQzoDI4FK7FPS2evNOyRPlO7Gj37KKS-6th2X5YSiu7CmuoQaBQ1smWdamJnzQQnfmGtKb0PtgO9BGxtmwf7zCTPYvtqWh1rIxFSerwNGBW-dhoLaqu1tBMG5q0TErhCYzD0Qrnl8HjuqkCSCWo5jBu5w-9ttKBW-rXZdGxivrNWYA15SyrnKF5E1VBZ_F47nNh2laGU_MM6Lg2A9GKD-YV6oeCn057V8pheJO",
+  "payload": {
+    "iss": "https://sts.example.test/realms/interop",
+    "aud": "https://receiver.example.test/ssf",
+    "iat": 1797033600,
+    "jti": "sigvec-PS384-8-altered",
+    "sub_id": {
+      "format": "email",
+      "email": "user@example.test"
+    },
+    "events": {
+      "https://schemas.openid.net/secevent/caep/event-type/session-revoked": {
+        "event_timestamp": 1797033600,
+        "initiating_entity": "policy",
+        "reason_admin": {
+          "en": "Interop test vector"
+        }
+      }
+    }
+  },
+  "header": {
+    "alg": "PS384",
+    "typ": "secevent+jwt",
+    "kid": "sigvec-ps384"
+  },
+  "expect": "invalid"
+}

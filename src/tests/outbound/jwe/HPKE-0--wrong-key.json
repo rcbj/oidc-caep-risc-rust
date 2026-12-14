@@ -1,0 +1,38 @@
+{
+  "alg": "HPKE-0",
+  "enc": null,
+  "description": "The same JWE; the private key is a different key of the same type. Decryption must fail (ML-KEM rejects implicitly: the failure is the AEAD tag / key unwrap, not the KEM).",
+  "recipient_public_jwk": {
+    "kty": "EC",
+    "x": "yAqd6R5-opk_cYO7g4zC9o4epupqfSKcOO-5HiKk_4w",
+    "y": "EeeH148c4wHLGKPAmo2igaam09LGc9kmw_ZzullYrMg",
+    "crv": "P-256",
+    "use": "enc",
+    "alg": "HPKE-0",
+    "kid": "client-enc-hpke-0"
+  },
+  "recipient_private_jwk": {
+    "kty": "EC",
+    "x": "yAqd6R5-opk_cYO7g4zC9o4epupqfSKcOO-5HiKk_4w",
+    "y": "EeeH148c4wHLGKPAmo2igaam09LGc9kmw_ZzullYrMg",
+    "crv": "P-256",
+    "d": "RvS1809T2dVlUbNqsYfr2oNJbAOisJkhKl-sYNU2obA",
+    "use": "enc",
+    "alg": "HPKE-0",
+    "kid": "client-enc-hpke-0"
+  },
+  "jwe": "eyJhbGciOiJIUEtFLTAiLCJ0eXAiOiJKV1QiLCJraWQiOiJjbGllbnQtZW5jLWhwa2UtMCJ9.BMVayVyRanmxJ5Ppm2IHoSPBw5BA4TkvVnKfJ6FcnZ9C9qk4wLfsaRtRWgg9zgW_R5ZqWUYI5oBbzBzwcr-sNdg..VFlNLBqKMTOawqwoR_dGCPPUWT3B3ip7rNpxNV9NhYV5G9um3yPpHNiFDWxnIXJSeOnH_oYtOW4i9oMVcxDPwAMwIGzXo5BYS9a_ykJsEmo41ryrtZhp-uS3J2NCtpg_POlS9dH4pje7mnj434-f5QT-lGemTLDVHYiH2l9FBVYxd9o8F_GVn5rcYC6GOp9LJA.",
+  "protected_header": {
+    "alg": "HPKE-0",
+    "typ": "JWT",
+    "kid": "client-enc-hpke-0"
+  },
+  "segment_octets": {
+    "encrypted_key": 65,
+    "iv": 0,
+    "ciphertext": 145,
+    "tag": 0
+  },
+  "plaintext": "{\"iss\":\"https://as.example.test\",\"sub\":\"user-1\",\"aud\":\"outbound-client\",\"iat\":1797033600,\"exp\":1797033900,\"nonce\":\"n-0S6_WzA2Mj\"}",
+  "expect": "fails"
+}

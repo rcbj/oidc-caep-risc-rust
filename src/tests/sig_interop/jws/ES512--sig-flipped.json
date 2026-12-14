@@ -1,0 +1,44 @@
+{
+  "alg": "ES512",
+  "variant": null,
+  "description": "ECDSA P-521 SHA-512, R||S 132 octets — NEGATIVE: one byte of the signature flipped",
+  "jwks": {
+    "keys": [
+      {
+        "kty": "EC",
+        "x": "AfSrACdIFfYtdzA7tllq8JGcPX0NbsEZUj13hmuhOgRpk75Tx_XMV2-EoVOaOU5Lt5xx25lSC092rvF1toJeIqUK",
+        "y": "ATGLGAQ3QAdfWaE8VhUAAsFbSCqH999MJPH2jMTkjxXNxIlWtE9DyF8BppPGe9qSSeJpXh315zOk5F8L4xVw41iG",
+        "crv": "P-521",
+        "kid": "sigvec-es512",
+        "alg": "ES512",
+        "use": "sig"
+      }
+    ]
+  },
+  "token": "eyJhbGciOiJFUzUxMiIsInR5cCI6InNlY2V2ZW50K2p3dCIsImtpZCI6InNpZ3ZlYy1lczUxMiJ9.eyJpc3MiOiJodHRwczovL3N0cy5leGFtcGxlLnRlc3QvcmVhbG1zL2ludGVyb3AiLCJhdWQiOiJodHRwczovL3JlY2VpdmVyLmV4YW1wbGUudGVzdC9zc2YiLCJpYXQiOjE3OTcwMzM2MDAsImp0aSI6InNpZ3ZlYy1FUzUxMi0xMiIsInN1Yl9pZCI6eyJmb3JtYXQiOiJlbWFpbCIsImVtYWlsIjoidXNlckBleGFtcGxlLnRlc3QifSwiZXZlbnRzIjp7Imh0dHBzOi8vc2NoZW1hcy5vcGVuaWQubmV0L3NlY2V2ZW50L2NhZXAvZXZlbnQtdHlwZS9zZXNzaW9uLXJldm9rZWQiOnsiZXZlbnRfdGltZXN0YW1wIjoxNzk3MDMzNjAwLCJpbml0aWF0aW5nX2VudGl0eSI6InBvbGljeSIsInJlYXNvbl9hZG1pbiI6eyJlbiI6IkludGVyb3AgdGVzdCB2ZWN0b3IifX19fQ.ADRuaS6oATSWwJNFy8mOogkiYTZcSKIvAU3kIAd8bwgGf7VO_--63HVrAQ7eQ3bXkSUWe7ITZxVT6A2AxANhu9OfAQRSX2fLC4uDXps2gqiRY7e4Kl5Ax6m0ZRsTYGCe5GMMQdYf_-SW_K53_kcY2y9aYL2aCbXvEKoKafZCA2vywmLo",
+  "payload": {
+    "iss": "https://sts.example.test/realms/interop",
+    "aud": "https://receiver.example.test/ssf",
+    "iat": 1797033600,
+    "jti": "sigvec-ES512-12",
+    "sub_id": {
+      "format": "email",
+      "email": "user@example.test"
+    },
+    "events": {
+      "https://schemas.openid.net/secevent/caep/event-type/session-revoked": {
+        "event_timestamp": 1797033600,
+        "initiating_entity": "policy",
+        "reason_admin": {
+          "en": "Interop test vector"
+        }
+      }
+    }
+  },
+  "header": {
+    "alg": "ES512",
+    "typ": "secevent+jwt",
+    "kid": "sigvec-es512"
+  },
+  "expect": "invalid"
+}

@@ -1,0 +1,43 @@
+{
+  "alg": "EdDSA",
+  "variant": "ed25519",
+  "description": "EdDSA on Ed25519 (RFC 8037), pure, 64-octet signature — NEGATIVE: payload changed (jti) after signing; signature unchanged",
+  "jwks": {
+    "keys": [
+      {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "x": "uHUVHsB9kXtolgtjCrEnUBG3DzURSOCZiBzvNv0n2XA",
+        "kid": "sigvec-eddsa-ed25519",
+        "alg": "EdDSA",
+        "use": "sig"
+      }
+    ]
+  },
+  "token": "eyJ0eXAiOiJzZWNldmVudCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6InNpZ3ZlYy1lZGRzYS1lZDI1NTE5In0.eyJpc3MiOiJodHRwczovL3N0cy5leGFtcGxlLnRlc3QvcmVhbG1zL2ludGVyb3AiLCJhdWQiOiJodHRwczovL3JlY2VpdmVyLmV4YW1wbGUudGVzdC9zc2YiLCJpYXQiOjE3OTcwMzM2MDAsImp0aSI6InNpZ3ZlYy1FZERTQS1lZDI1NTE5LTE0LWFsdGVyZWQiLCJzdWJfaWQiOnsiZm9ybWF0IjoiZW1haWwiLCJlbWFpbCI6InVzZXJAZXhhbXBsZS50ZXN0In0sImV2ZW50cyI6eyJodHRwczovL3NjaGVtYXMub3BlbmlkLm5ldC9zZWNldmVudC9jYWVwL2V2ZW50LXR5cGUvc2Vzc2lvbi1yZXZva2VkIjp7ImV2ZW50X3RpbWVzdGFtcCI6MTc5NzAzMzYwMCwiaW5pdGlhdGluZ19lbnRpdHkiOiJwb2xpY3kiLCJyZWFzb25fYWRtaW4iOnsiZW4iOiJJbnRlcm9wIHRlc3QgdmVjdG9yIn19fX0.WyTl3RJX84jWbLhYYnc8HlFILO-ln18VOuEkUlonmiCaCRof-8pt4UaGI5LmIMfx2IA4EZ7mOZEbupijiHEiCg",
+  "payload": {
+    "iss": "https://sts.example.test/realms/interop",
+    "aud": "https://receiver.example.test/ssf",
+    "iat": 1797033600,
+    "jti": "sigvec-EdDSA-ed25519-14-altered",
+    "sub_id": {
+      "format": "email",
+      "email": "user@example.test"
+    },
+    "events": {
+      "https://schemas.openid.net/secevent/caep/event-type/session-revoked": {
+        "event_timestamp": 1797033600,
+        "initiating_entity": "policy",
+        "reason_admin": {
+          "en": "Interop test vector"
+        }
+      }
+    }
+  },
+  "header": {
+    "typ": "secevent+jwt",
+    "alg": "EdDSA",
+    "kid": "sigvec-eddsa-ed25519"
+  },
+  "expect": "invalid"
+}

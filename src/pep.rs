@@ -61,14 +61,8 @@ pub(crate) fn build(config: &JsonMap, metadata: &JsonMap, key: Option<&PrivateKe
     let pep_config = PepConfig::from_json(&Value::Object(map), &issuer, &map_str(config, "clientId")).map_err(|e| OidcError::new("config", e.message))?;
     let pep = Pep::new(pep_config).map_err(|e| OidcError::new("config", e.message))?;
     let pep_key = pep.key_thumbprint();
-    if let Some(PrivateKey::Rsa(private)) = key {
-        use rsa::traits::PublicKeyParts;
-        let jwk = serde_json::json!({
-            "kty": "RSA",
-            "n": crate::b64::b64url_encode(&private.n().to_be_bytes_trimmed_vartime()),
-            "e": crate::b64::b64url_encode(&private.e().to_be_bytes_trimmed_vartime()),
-        });
-        if iya_pep::jwk_thumbprint(&jwk).as_deref() == Some(pep_key.as_str()) {
+    if let Some(key) = key {
+        if key.thumbprint() == pep_key {
             return Err(OidcError::new("config", "pep.assertionKey is the private_key_jwt key; the PEP needs a key of its own"));
         }
     }

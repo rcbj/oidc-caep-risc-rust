@@ -1,0 +1,44 @@
+{
+  "alg": "RS256",
+  "variant": null,
+  "description": "RSASSA-PKCS1-v1_5 SHA-256, RSA-3072",
+  "jwks": {
+    "keys": [
+      {
+        "kty": "RSA",
+        "n": "pMUEGK48ux4iXxhUNgKc0VUVq6CvscTxSIWYmqt0OMELQURvGCjDsVaMchxxJvcGL0iuZJ-exuVAmzovrlUsvHt0nkx00Typo4fQWmqf2CTKhb88MLUl-ohRHgetx_6cl5hAjooFOVT5bmQFnVDa9Gt_1YugNW54Kpa-SOGQG2_mcAyF3gTk7JhlApb_K7qqe6Ixq5d6thm0Yn9mmUL0lGejo-L-v1Re1oslt9eeyq6_o9HmOfbUHqhYFapB5KBAL7A-nlWn7j_zfWspu9kR-TNeAb7cE-ohCvmGVIyYRO9Ef356psuwldX4DBG_bgyc7DhUKJXGb4-FAOYj2mazDQrQCjT-iupM6RWGS09q_2e4pmzhnyntZWL5K92oc1fwtRSGdw-Io_kTSMTHxcKrx-4xqbz998jBtaUoZn7yP9DDlzZNv0WW6V-pnC4wdk-sC9acBY5wKPSgY18xBjKinO1hbGZ_qleehVscivwC0p3mBNqbUHOGtUMj6JsyKRZl",
+        "e": "AQAB",
+        "kid": "sigvec-rs256",
+        "alg": "RS256",
+        "use": "sig"
+      }
+    ]
+  },
+  "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6InNlY2V2ZW50K2p3dCIsImtpZCI6InNpZ3ZlYy1yczI1NiJ9.eyJpc3MiOiJodHRwczovL3N0cy5leGFtcGxlLnRlc3QvcmVhbG1zL2ludGVyb3AiLCJhdWQiOiJodHRwczovL3JlY2VpdmVyLmV4YW1wbGUudGVzdC9zc2YiLCJpYXQiOjE3OTcwMzM2MDAsImp0aSI6InNpZ3ZlYy1SUzI1Ni00Iiwic3ViX2lkIjp7ImZvcm1hdCI6ImVtYWlsIiwiZW1haWwiOiJ1c2VyQGV4YW1wbGUudGVzdCJ9LCJldmVudHMiOnsiaHR0cHM6Ly9zY2hlbWFzLm9wZW5pZC5uZXQvc2VjZXZlbnQvY2FlcC9ldmVudC10eXBlL3Nlc3Npb24tcmV2b2tlZCI6eyJldmVudF90aW1lc3RhbXAiOjE3OTcwMzM2MDAsImluaXRpYXRpbmdfZW50aXR5IjoicG9saWN5IiwicmVhc29uX2FkbWluIjp7ImVuIjoiSW50ZXJvcCB0ZXN0IHZlY3RvciJ9fX19.HLY_gSo7bq8cKWJqqPpr2E5N8iAM4UnkyRgpjcDxerGG7Io4XBcDIIW8cjz0dgMIVL6qw1mV31FX85EpVBo1SWvF6ojIyuePwhMQVSii5QtFlIhxwIStpXkzTSTD8y1n44Pz_myfIeBmf4W3M-ZjM96AVA29xpvZya4uYzVmciacurXPmZ37DVlsMeMagno-uBr5ehb9ey3tGg1RFR90Wp2nuJ7JDm6pe5WCt6DVH7VeAnrhbjUz1RRUGZZeSJ7t0DpCQVxD9tEQ9MfqOanp-haWEIH0o3gAWDc6OOLxiEHr5-U39LI8J4JjRRQweXnGJGW4yF0qcdJby01FHXlYc8l4yz6wI3vN8Krn2hphPASnOZ9mkfAUGgbqfEHmSNBTQGTC2R1VwI0I7L19jmmmoqrnb4MoMFah0YrWCRTXdeesdu6zNegcjL4CZcQW7l0VCH8bqlPVthkmwfcC3x-8xP24GgdgUu4n5XkOuZ-iIqQk8676DMA9fXzvdnkH1U0e",
+  "payload": {
+    "iss": "https://sts.example.test/realms/interop",
+    "aud": "https://receiver.example.test/ssf",
+    "iat": 1797033600,
+    "jti": "sigvec-RS256-4",
+    "sub_id": {
+      "format": "email",
+      "email": "user@example.test"
+    },
+    "events": {
+      "https://schemas.openid.net/secevent/caep/event-type/session-revoked": {
+        "event_timestamp": 1797033600,
+        "initiating_entity": "policy",
+        "reason_admin": {
+          "en": "Interop test vector"
+        }
+      }
+    }
+  },
+  "header": {
+    "alg": "RS256",
+    "typ": "secevent+jwt",
+    "kid": "sigvec-rs256"
+  },
+  "signature_octets": 384,
+  "expect": "valid"
+}

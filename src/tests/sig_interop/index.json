@@ -1,0 +1,1440 @@
+{
+  "generated_by": "generate.mjs over iya-sts origin/develop (see VERIFY_CHECK.md for the commit)",
+  "generated_at": "2026-12-12T18:57:40.457Z",
+  "sts_commit": "4d8422db1",
+  "count": 179,
+  "vectors": [
+    {
+      "file": "jws/HS256.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "HS256",
+      "variant": null
+    },
+    {
+      "file": "jws/HS256--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "HS256",
+      "variant": null
+    },
+    {
+      "file": "jws/HS256--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "HS256",
+      "variant": null
+    },
+    {
+      "file": "jws/HS256--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "HS256",
+      "variant": null
+    },
+    {
+      "file": "jws/HS384.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "HS384",
+      "variant": null
+    },
+    {
+      "file": "jws/HS384--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "HS384",
+      "variant": null
+    },
+    {
+      "file": "jws/HS384--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "HS384",
+      "variant": null
+    },
+    {
+      "file": "jws/HS384--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "HS384",
+      "variant": null
+    },
+    {
+      "file": "jws/HS512.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "HS512",
+      "variant": null
+    },
+    {
+      "file": "jws/HS512--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "HS512",
+      "variant": null
+    },
+    {
+      "file": "jws/HS512--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "HS512",
+      "variant": null
+    },
+    {
+      "file": "jws/HS512--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "HS512",
+      "variant": null
+    },
+    {
+      "file": "jws/RS256.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "RS256",
+      "variant": null
+    },
+    {
+      "file": "jws/RS256--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "RS256",
+      "variant": null
+    },
+    {
+      "file": "jws/RS256--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "RS256",
+      "variant": null
+    },
+    {
+      "file": "jws/RS256--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "RS256",
+      "variant": null
+    },
+    {
+      "file": "jws/RS384.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "RS384",
+      "variant": null
+    },
+    {
+      "file": "jws/RS384--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "RS384",
+      "variant": null
+    },
+    {
+      "file": "jws/RS384--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "RS384",
+      "variant": null
+    },
+    {
+      "file": "jws/RS384--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "RS384",
+      "variant": null
+    },
+    {
+      "file": "jws/RS512.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "RS512",
+      "variant": null
+    },
+    {
+      "file": "jws/RS512--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "RS512",
+      "variant": null
+    },
+    {
+      "file": "jws/RS512--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "RS512",
+      "variant": null
+    },
+    {
+      "file": "jws/RS512--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "RS512",
+      "variant": null
+    },
+    {
+      "file": "jws/PS256.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "PS256",
+      "variant": null
+    },
+    {
+      "file": "jws/PS256--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "PS256",
+      "variant": null
+    },
+    {
+      "file": "jws/PS256--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "PS256",
+      "variant": null
+    },
+    {
+      "file": "jws/PS256--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "PS256",
+      "variant": null
+    },
+    {
+      "file": "jws/PS384.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "PS384",
+      "variant": null
+    },
+    {
+      "file": "jws/PS384--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "PS384",
+      "variant": null
+    },
+    {
+      "file": "jws/PS384--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "PS384",
+      "variant": null
+    },
+    {
+      "file": "jws/PS384--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "PS384",
+      "variant": null
+    },
+    {
+      "file": "jws/PS512.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "PS512",
+      "variant": null
+    },
+    {
+      "file": "jws/PS512--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "PS512",
+      "variant": null
+    },
+    {
+      "file": "jws/PS512--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "PS512",
+      "variant": null
+    },
+    {
+      "file": "jws/PS512--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "PS512",
+      "variant": null
+    },
+    {
+      "file": "jws/ES256.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "ES256",
+      "variant": null
+    },
+    {
+      "file": "jws/ES256--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "ES256",
+      "variant": null
+    },
+    {
+      "file": "jws/ES256--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "ES256",
+      "variant": null
+    },
+    {
+      "file": "jws/ES256--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "ES256",
+      "variant": null
+    },
+    {
+      "file": "jws/ES384.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "ES384",
+      "variant": null
+    },
+    {
+      "file": "jws/ES384--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "ES384",
+      "variant": null
+    },
+    {
+      "file": "jws/ES384--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "ES384",
+      "variant": null
+    },
+    {
+      "file": "jws/ES384--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "ES384",
+      "variant": null
+    },
+    {
+      "file": "jws/ES512.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "ES512",
+      "variant": null
+    },
+    {
+      "file": "jws/ES512--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "ES512",
+      "variant": null
+    },
+    {
+      "file": "jws/ES512--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "ES512",
+      "variant": null
+    },
+    {
+      "file": "jws/ES512--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "ES512",
+      "variant": null
+    },
+    {
+      "file": "jws/ES256K.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "ES256K",
+      "variant": null
+    },
+    {
+      "file": "jws/ES256K--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "ES256K",
+      "variant": null
+    },
+    {
+      "file": "jws/ES256K--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "ES256K",
+      "variant": null
+    },
+    {
+      "file": "jws/ES256K--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "ES256K",
+      "variant": null
+    },
+    {
+      "file": "jws/EdDSA-ed25519.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "EdDSA",
+      "variant": "ed25519"
+    },
+    {
+      "file": "jws/EdDSA-ed25519--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "EdDSA",
+      "variant": "ed25519"
+    },
+    {
+      "file": "jws/EdDSA-ed25519--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "EdDSA",
+      "variant": "ed25519"
+    },
+    {
+      "file": "jws/EdDSA-ed25519--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "EdDSA",
+      "variant": "ed25519"
+    },
+    {
+      "file": "jws/EdDSA-ed448.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "EdDSA",
+      "variant": "ed448"
+    },
+    {
+      "file": "jws/EdDSA-ed448--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "EdDSA",
+      "variant": "ed448"
+    },
+    {
+      "file": "jws/EdDSA-ed448--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "EdDSA",
+      "variant": "ed448"
+    },
+    {
+      "file": "jws/EdDSA-ed448--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "EdDSA",
+      "variant": "ed448"
+    },
+    {
+      "file": "jws/ML-DSA-44.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "ML-DSA-44",
+      "variant": null
+    },
+    {
+      "file": "jws/ML-DSA-44--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "ML-DSA-44",
+      "variant": null
+    },
+    {
+      "file": "jws/ML-DSA-44--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "ML-DSA-44",
+      "variant": null
+    },
+    {
+      "file": "jws/ML-DSA-44--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "ML-DSA-44",
+      "variant": null
+    },
+    {
+      "file": "jws/ML-DSA-65.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "ML-DSA-65",
+      "variant": null
+    },
+    {
+      "file": "jws/ML-DSA-65--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "ML-DSA-65",
+      "variant": null
+    },
+    {
+      "file": "jws/ML-DSA-65--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "ML-DSA-65",
+      "variant": null
+    },
+    {
+      "file": "jws/ML-DSA-65--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "ML-DSA-65",
+      "variant": null
+    },
+    {
+      "file": "jws/ML-DSA-87.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "ML-DSA-87",
+      "variant": null
+    },
+    {
+      "file": "jws/ML-DSA-87--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "ML-DSA-87",
+      "variant": null
+    },
+    {
+      "file": "jws/ML-DSA-87--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "ML-DSA-87",
+      "variant": null
+    },
+    {
+      "file": "jws/ML-DSA-87--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "ML-DSA-87",
+      "variant": null
+    },
+    {
+      "file": "jws/SLH-DSA-SHA2-128s.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "SLH-DSA-SHA2-128s",
+      "variant": null
+    },
+    {
+      "file": "jws/SLH-DSA-SHA2-128s--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "SLH-DSA-SHA2-128s",
+      "variant": null
+    },
+    {
+      "file": "jws/SLH-DSA-SHA2-128s--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "SLH-DSA-SHA2-128s",
+      "variant": null
+    },
+    {
+      "file": "jws/SLH-DSA-SHA2-128s--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "SLH-DSA-SHA2-128s",
+      "variant": null
+    },
+    {
+      "file": "jws/SLH-DSA-SHAKE-128s.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "SLH-DSA-SHAKE-128s",
+      "variant": null
+    },
+    {
+      "file": "jws/SLH-DSA-SHAKE-128s--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "SLH-DSA-SHAKE-128s",
+      "variant": null
+    },
+    {
+      "file": "jws/SLH-DSA-SHAKE-128s--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "SLH-DSA-SHAKE-128s",
+      "variant": null
+    },
+    {
+      "file": "jws/SLH-DSA-SHAKE-128s--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "SLH-DSA-SHAKE-128s",
+      "variant": null
+    },
+    {
+      "file": "jws/ML-DSA-44-ES256-draft07.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "ML-DSA-44-ES256",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-44-ES256-draft07--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "ML-DSA-44-ES256",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-44-ES256-draft07--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "ML-DSA-44-ES256",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-44-ES256-draft07--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "ML-DSA-44-ES256",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-44-ES256-draft07--trad-half-corrupted.json",
+      "expect": "invalid",
+      "case": "trad-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-44-ES256",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-44-ES256-draft07--mldsa-half-corrupted.json",
+      "expect": "invalid",
+      "case": "mldsa-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-44-ES256",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-44-ES256-draft03.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "ML-DSA-44-ES256",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-44-ES256-draft03--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "ML-DSA-44-ES256",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-44-ES256-draft03--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "ML-DSA-44-ES256",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-44-ES256-draft03--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "ML-DSA-44-ES256",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-44-ES256-draft03--trad-half-corrupted.json",
+      "expect": "invalid",
+      "case": "trad-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-44-ES256",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-44-ES256-draft03--mldsa-half-corrupted.json",
+      "expect": "invalid",
+      "case": "mldsa-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-44-ES256",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES256-draft07.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES256",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES256-draft07--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES256",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES256-draft07--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES256",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES256-draft07--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES256",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES256-draft07--trad-half-corrupted.json",
+      "expect": "invalid",
+      "case": "trad-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES256",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES256-draft07--mldsa-half-corrupted.json",
+      "expect": "invalid",
+      "case": "mldsa-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES256",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES256-draft03.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES256",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES256-draft03--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES256",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES256-draft03--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES256",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES256-draft03--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES256",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES256-draft03--trad-half-corrupted.json",
+      "expect": "invalid",
+      "case": "trad-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES256",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES256-draft03--mldsa-half-corrupted.json",
+      "expect": "invalid",
+      "case": "mldsa-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES256",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES384-draft07.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES384",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES384-draft07--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES384",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES384-draft07--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES384",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES384-draft07--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES384",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES384-draft07--trad-half-corrupted.json",
+      "expect": "invalid",
+      "case": "trad-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES384",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES384-draft07--mldsa-half-corrupted.json",
+      "expect": "invalid",
+      "case": "mldsa-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES384",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES384-draft03.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES384",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES384-draft03--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES384",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES384-draft03--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES384",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES384-draft03--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES384",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES384-draft03--trad-half-corrupted.json",
+      "expect": "invalid",
+      "case": "trad-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES384",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-65-ES384-draft03--mldsa-half-corrupted.json",
+      "expect": "invalid",
+      "case": "mldsa-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-65-ES384",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-87-ES384-draft07.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "ML-DSA-87-ES384",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-87-ES384-draft07--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "ML-DSA-87-ES384",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-87-ES384-draft07--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "ML-DSA-87-ES384",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-87-ES384-draft07--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "ML-DSA-87-ES384",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-87-ES384-draft07--trad-half-corrupted.json",
+      "expect": "invalid",
+      "case": "trad-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-87-ES384",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-87-ES384-draft07--mldsa-half-corrupted.json",
+      "expect": "invalid",
+      "case": "mldsa-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-87-ES384",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-87-ES384-draft03.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "ML-DSA-87-ES384",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-87-ES384-draft03--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "ML-DSA-87-ES384",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-87-ES384-draft03--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "ML-DSA-87-ES384",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-87-ES384-draft03--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "ML-DSA-87-ES384",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-87-ES384-draft03--trad-half-corrupted.json",
+      "expect": "invalid",
+      "case": "trad-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-87-ES384",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-87-ES384-draft03--mldsa-half-corrupted.json",
+      "expect": "invalid",
+      "case": "mldsa-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-87-ES384",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-44-Ed25519-draft07.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "ML-DSA-44-Ed25519",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-44-Ed25519-draft07--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "ML-DSA-44-Ed25519",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-44-Ed25519-draft07--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "ML-DSA-44-Ed25519",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-44-Ed25519-draft07--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "ML-DSA-44-Ed25519",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-44-Ed25519-draft07--trad-half-corrupted.json",
+      "expect": "invalid",
+      "case": "trad-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-44-Ed25519",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-44-Ed25519-draft07--mldsa-half-corrupted.json",
+      "expect": "invalid",
+      "case": "mldsa-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-44-Ed25519",
+      "variant": "draft07"
+    },
+    {
+      "file": "jws/ML-DSA-65-Ed25519-draft03.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "ML-DSA-65-Ed25519",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-65-Ed25519-draft03--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "ML-DSA-65-Ed25519",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-65-Ed25519-draft03--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "ML-DSA-65-Ed25519",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-65-Ed25519-draft03--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "ML-DSA-65-Ed25519",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-65-Ed25519-draft03--trad-half-corrupted.json",
+      "expect": "invalid",
+      "case": "trad-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-65-Ed25519",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-65-Ed25519-draft03--mldsa-half-corrupted.json",
+      "expect": "invalid",
+      "case": "mldsa-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-65-Ed25519",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-87-Ed448-draft03.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "jws",
+      "alg": "ML-DSA-87-Ed448",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-87-Ed448-draft03--sig-flipped.json",
+      "expect": "invalid",
+      "case": "sig-flipped",
+      "kind": "jws",
+      "alg": "ML-DSA-87-Ed448",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-87-Ed448-draft03--payload-altered.json",
+      "expect": "invalid",
+      "case": "payload-altered",
+      "kind": "jws",
+      "alg": "ML-DSA-87-Ed448",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-87-Ed448-draft03--wrong-key.json",
+      "expect": "invalid",
+      "case": "wrong-key",
+      "kind": "jws",
+      "alg": "ML-DSA-87-Ed448",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-87-Ed448-draft03--trad-half-corrupted.json",
+      "expect": "invalid",
+      "case": "trad-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-87-Ed448",
+      "variant": "draft03"
+    },
+    {
+      "file": "jws/ML-DSA-87-Ed448-draft03--mldsa-half-corrupted.json",
+      "expect": "invalid",
+      "case": "mldsa-half-corrupted",
+      "kind": "jws",
+      "alg": "ML-DSA-87-Ed448",
+      "variant": "draft03"
+    },
+    {
+      "file": "xml/rsa-sha256.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "xml",
+      "method": "rsa-sha256",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/rsa-sha256--tampered.json",
+      "expect": "invalid",
+      "case": "tampered",
+      "kind": "xml",
+      "method": "rsa-sha256",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/rsa-sha256--wrong-cert.json",
+      "expect": "invalid",
+      "case": "wrong-cert",
+      "kind": "xml",
+      "method": "rsa-sha256",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/rsa-sha384.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "xml",
+      "method": "rsa-sha384",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/rsa-sha384--tampered.json",
+      "expect": "invalid",
+      "case": "tampered",
+      "kind": "xml",
+      "method": "rsa-sha384",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/rsa-sha384--wrong-cert.json",
+      "expect": "invalid",
+      "case": "wrong-cert",
+      "kind": "xml",
+      "method": "rsa-sha384",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/rsa-sha512.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "xml",
+      "method": "rsa-sha512",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/rsa-sha512--tampered.json",
+      "expect": "invalid",
+      "case": "tampered",
+      "kind": "xml",
+      "method": "rsa-sha512",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/rsa-sha512--wrong-cert.json",
+      "expect": "invalid",
+      "case": "wrong-cert",
+      "kind": "xml",
+      "method": "rsa-sha512",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/ecdsa-sha256.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "xml",
+      "method": "ecdsa-sha256",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/ecdsa-sha256--tampered.json",
+      "expect": "invalid",
+      "case": "tampered",
+      "kind": "xml",
+      "method": "ecdsa-sha256",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/ecdsa-sha256--wrong-cert.json",
+      "expect": "invalid",
+      "case": "wrong-cert",
+      "kind": "xml",
+      "method": "ecdsa-sha256",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/ecdsa-sha384.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "xml",
+      "method": "ecdsa-sha384",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/ecdsa-sha384--tampered.json",
+      "expect": "invalid",
+      "case": "tampered",
+      "kind": "xml",
+      "method": "ecdsa-sha384",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/ecdsa-sha384--wrong-cert.json",
+      "expect": "invalid",
+      "case": "wrong-cert",
+      "kind": "xml",
+      "method": "ecdsa-sha384",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/ml-dsa-44.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "xml",
+      "method": "ml-dsa-44",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/ml-dsa-44--tampered.json",
+      "expect": "invalid",
+      "case": "tampered",
+      "kind": "xml",
+      "method": "ml-dsa-44",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/ml-dsa-44--wrong-cert.json",
+      "expect": "invalid",
+      "case": "wrong-cert",
+      "kind": "xml",
+      "method": "ml-dsa-44",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/ml-dsa-65.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "xml",
+      "method": "ml-dsa-65",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/ml-dsa-65--tampered.json",
+      "expect": "invalid",
+      "case": "tampered",
+      "kind": "xml",
+      "method": "ml-dsa-65",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/ml-dsa-65--wrong-cert.json",
+      "expect": "invalid",
+      "case": "wrong-cert",
+      "kind": "xml",
+      "method": "ml-dsa-65",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/ml-dsa-87.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "xml",
+      "method": "ml-dsa-87",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/ml-dsa-87--tampered.json",
+      "expect": "invalid",
+      "case": "tampered",
+      "kind": "xml",
+      "method": "ml-dsa-87",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/ml-dsa-87--wrong-cert.json",
+      "expect": "invalid",
+      "case": "wrong-cert",
+      "kind": "xml",
+      "method": "ml-dsa-87",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/slh-dsa-sha2-128s.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "xml",
+      "method": "slh-dsa-sha2-128s",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/slh-dsa-sha2-128s--tampered.json",
+      "expect": "invalid",
+      "case": "tampered",
+      "kind": "xml",
+      "method": "slh-dsa-sha2-128s",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/slh-dsa-sha2-128s--wrong-cert.json",
+      "expect": "invalid",
+      "case": "wrong-cert",
+      "kind": "xml",
+      "method": "slh-dsa-sha2-128s",
+      "element": "Assertion"
+    },
+    {
+      "file": "xml/rsa-sha256-response.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "xml",
+      "method": "rsa-sha256",
+      "element": "Response"
+    },
+    {
+      "file": "xml/rsa-sha256-response--tampered.json",
+      "expect": "invalid",
+      "case": "tampered",
+      "kind": "xml",
+      "method": "rsa-sha256",
+      "element": "Response"
+    },
+    {
+      "file": "xml/rsa-sha256-response--wrong-cert.json",
+      "expect": "invalid",
+      "case": "wrong-cert",
+      "kind": "xml",
+      "method": "rsa-sha256",
+      "element": "Response"
+    },
+    {
+      "file": "xml/ml-dsa-65-response.json",
+      "expect": "valid",
+      "case": "valid",
+      "kind": "xml",
+      "method": "ml-dsa-65",
+      "element": "Response"
+    },
+    {
+      "file": "xml/ml-dsa-65-response--tampered.json",
+      "expect": "invalid",
+      "case": "tampered",
+      "kind": "xml",
+      "method": "ml-dsa-65",
+      "element": "Response"
+    },
+    {
+      "file": "xml/ml-dsa-65-response--wrong-cert.json",
+      "expect": "invalid",
+      "case": "wrong-cert",
+      "kind": "xml",
+      "method": "ml-dsa-65",
+      "element": "Response"
+    }
+  ]
+}

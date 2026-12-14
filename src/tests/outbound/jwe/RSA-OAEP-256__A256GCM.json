@@ -1,0 +1,40 @@
+{
+  "alg": "RSA-OAEP-256",
+  "enc": "A256GCM",
+  "description": "RSA-OAEP-256, RSA-3072, enc A256GCM",
+  "recipient_public_jwk": {
+    "kty": "RSA",
+    "n": "zRQ-7kIuz3YTXaDlo0tPzyEuQkeFSKUF_ScX65vqur42WBqKxIYn__3Yr6dDIZbkTrQ3yNUpkUPmua1TT5zpYQ8n-pK8EMSzcrMU1B4n1IG18yLIzIzky-bdPdRYAeXxHH1LDDZsSQdIU0tYMmbuo2y6yrjbHZ3tZd5CBeWxpW3MzjyU3E59KF_udpUas5QOANnfX2BPjdFhNXLB5xsUXKhmE6Jh96Dd71KwIQ-2QlKug_TQC8nnCrAVdHaQXqedIOqElHu6gmrl8tY4pB5VcslBPfjYeltH_4igsbluVhhTC1nSpFMq1MZKCw_6SMILl0YPB8yeRvsZX4q4E9GRfu5j2f3KMa6QTBtBPOYn_jIVWl7ggVsBFGUsEKeSMHbGSIRPZ2ufdwS3rkwh7UrJIeNeb5I7Uly7JP5hk9t0b7xPZvJmPJYDTWbmB_gzKRdAwfBmJ66s8VPAqFjqLtyD-mcUZ7KQBULkp6DWvS4sq16qvi9BUSTfY7pfqYV0_y57",
+    "e": "AQAB",
+    "use": "enc",
+    "kid": "client-enc-rsa"
+  },
+  "recipient_private_jwk": {
+    "kty": "RSA",
+    "n": "zRQ-7kIuz3YTXaDlo0tPzyEuQkeFSKUF_ScX65vqur42WBqKxIYn__3Yr6dDIZbkTrQ3yNUpkUPmua1TT5zpYQ8n-pK8EMSzcrMU1B4n1IG18yLIzIzky-bdPdRYAeXxHH1LDDZsSQdIU0tYMmbuo2y6yrjbHZ3tZd5CBeWxpW3MzjyU3E59KF_udpUas5QOANnfX2BPjdFhNXLB5xsUXKhmE6Jh96Dd71KwIQ-2QlKug_TQC8nnCrAVdHaQXqedIOqElHu6gmrl8tY4pB5VcslBPfjYeltH_4igsbluVhhTC1nSpFMq1MZKCw_6SMILl0YPB8yeRvsZX4q4E9GRfu5j2f3KMa6QTBtBPOYn_jIVWl7ggVsBFGUsEKeSMHbGSIRPZ2ufdwS3rkwh7UrJIeNeb5I7Uly7JP5hk9t0b7xPZvJmPJYDTWbmB_gzKRdAwfBmJ66s8VPAqFjqLtyD-mcUZ7KQBULkp6DWvS4sq16qvi9BUSTfY7pfqYV0_y57",
+    "e": "AQAB",
+    "d": "FpAsLlWcxdmVXt9FdLZkBQN_De7FhM0XQBeNg7AnXr1vyDi_XMjv3LPmo8jQ04DBBMHCQ3fkd2WTnIkr2d4HNVUQDnsXcvbZUXzPhVj-A9zzklkY45x6zc5MODHFLwxH_1zvpVvVhSFmfTeUcBMwHU3orUYyYWtPQ7504CY56dwPRP-YVzbRgWAwod5czjYzZjeSYnF7vzwyqElEeTNbBajHdlCO28pYsKyV0UVjxZ9IMR99xlZD88KU0bf7wVZKemK4hGBWN9_xwMyJxKVfaHHmp3t3ArKU-qKk02edFpEeesGZ7OTBPo2Pdv9xDPsLUDee15YBe_W6p6WXS6nodopDh4CppyK0jG_jp3dkHyRG6Kd17UaQjMp8Ocr9FZUnWHx_1JqtKf3fjEQIjbR9Jd0J6d0HL1hdPvBlW7g8swHMfS037lcVTzkz8gLIdqf2uY6N5gh0CFJT6UMYIF8LLagq8WLw8prCevMmsullQvCs3mWZ1gMstJGiKSeHUjdR",
+    "p": "80CpLcHGZq7iG3n1gHPEEF5VWRTxvaMlSb4PAMmRH7UwPgg-XviG3T12g1F-OLX_vMvo-01K-jLVFwTZYXg3hGH8bmE9q5p_YlMeU8bKx-XFTCpACWuxgSBt3l6Av81GUDy6ToFPP_n5UffykREFsiC8YeSU0-YnRAEc5apAEpmDSJJoc_hxu2j9bSz7yKZ-rBL3GpDQQVFLjTU4_dL7BF5c_C2UfCPlGBUW82MHZOkMmSh5ll1Vi33YHejMT0eL",
+    "q": "19N4jiiUeK10M7sbtLG4UiDSUVmdRis7iYyZQHIFbov_yC99Nh3V20fIYUdwUE43BEkCYMDTzpyuiGKwDazen2b2eS9VcmD6fM4dkouBaDPHHq8YICbqe777XAxKPlzQc7I-BUgNMhZ-cuyS2ePHS0F6arxdboUvKWBiYBAQjLF8tx9jbcvcOU2OK0AmH8FSCOVseV94gP1jz_7X2zx_uRRbsa3V5mZgKLjnmn_IXh_9Ss23pHJ7PnUh0RqXehLR",
+    "dp": "ARSBa82Xdu9B28Nf3rEk5rm0gU_BfwkRalFouaUresuQKkZZGIzb9HGIbC7Zc6EDQLBbGXqPYasGHTMNUAx7mp_gwhC2eGOYOzSJRu_0CI0xohPx8tjCkgM12a3rvm5H6KVMYnragjs26zFBp3k-4Dqa-4hLTOGRvRCQM0jdPffmiFT2F8W7o4xky65Oc-ahW1w-MqT_97pHrpnU5fOg37UXjpsZNK_oHYJCdtQyvTT3tFpkp9FERvlJE2DsP1Hf",
+    "dq": "cEgNLPABpfKfRJZwKIZY3SlEIZxcjPfK5pll1Tg8iTF-ZXgHTRMigg0LO0i-LpkyWCFfglRvHMs4pa2p58NqokUfrxYn_vRi_HECw42eSka9rcHr7DYywSQvgsjGC0GgFMDDMV41tzwqlsFq-L5enVE4TbUnamsRiRYit9VDtt5TgrVqteFb9dfaQbgC3XxmoEgzMcWwXHL27Wuogt8rl2728S393Pqfxi_EFgWqiQVdcgAqLPx-D5VCfZW2_oQx",
+    "qi": "vmseZJ6yDFAnTOcV5bXmcuPQO4qVqUL61JDavzOKKw2p7lKmJnvijUmXY31XFqvy3ZxhgNQs5Y0kSCmY2Z9jKOChxmOudvxC-5PDVVcpWBm_TEotXfrXTg--HMykO-zF0o9ppZ98xPjv1Vmw6VE0F8HyjxyLlG8MBB3LECVj8Qt0zNEnSwVIWfVTWTfuEDlJrh4335tZPK-WDJDvKpETaci_A0jaEJxOOAn6k-HrO_fe-DkLU5t7t06tPjYDHRbK",
+    "use": "enc",
+    "kid": "client-enc-rsa"
+  },
+  "jwe": "eyJhbGciOiJSU0EtT0FFUC0yNTYiLCJlbmMiOiJBMjU2R0NNIiwidHlwIjoiSldUIiwia2lkIjoiY2xpZW50LWVuYy1yc2EifQ.VdZMX98cyIIr4AZBKOnO1AzjxToW0hNCsi1xCOPcwVwOeN8D52B1ZdnyEIwEE0NzX0boLtT3mne-KmtmBENStJGLKQXh6izHck5SAEGroRHCqpKksJrjp6pTaZ__pX7bS8qsmu24OStms_8sWYgqMUhwKiEslwjdWXmCO1Gbl8LwzeHJV4OKKJ0XfzNfFdt2KAITVD21WKXsipISAeccdh65iNvQ18R3YUjR2px6IkuJRU6d0ffqyWoVMT4fX5z3AVT_4k27qeyruQ39MxxKEXbble4bGug9Sk3b15h7VREf4zWgRGPUZaj6lUWhZrKOIEx0SqfmQnZE2vKB7vSjyPuAy_T1A__m-y0yBoHtZcgXQZZpCcLX-446p2T1yllxK-CD_QsKW1Rhaj1Pg7DrDNPZyJSjrKkqGrJWetvDZU1Hr8gab_yCoW4-QX0-x4bfjnZQBSqZguaxAtxh9ns25E3-VjVKwhCQst1McnMAet4MxkUwNF2a-asaA7NS6tXb.1NuOZGxmoaB6U99f.FBYr2UC5lcjL6IdZSadNlbxE_brMTUdghxEcnebbUxzkPylILj3kudiFsSc7pP5hafsfYy9yuKcilSw6BFG3nmnIN9IWq75f_SR9Bz-d3xE81tf4TMlXqVBwEccajkJlt89T5FgP2tqZAUKCZVvif1l__MN07K18WJpb3VJjfuQv.chHYsNKUkRN6aFfMA0DT4g",
+  "protected_header": {
+    "alg": "RSA-OAEP-256",
+    "enc": "A256GCM",
+    "typ": "JWT",
+    "kid": "client-enc-rsa"
+  },
+  "segment_octets": {
+    "encrypted_key": 384,
+    "iv": 12,
+    "ciphertext": 129,
+    "tag": 16
+  },
+  "plaintext": "{\"iss\":\"https://as.example.test\",\"sub\":\"user-1\",\"aud\":\"outbound-client\",\"iat\":1797033600,\"exp\":1797033900,\"nonce\":\"n-0S6_WzA2Mj\"}",
+  "expect": "decrypts"
+}

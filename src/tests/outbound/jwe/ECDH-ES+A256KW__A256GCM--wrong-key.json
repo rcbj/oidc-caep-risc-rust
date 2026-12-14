@@ -1,0 +1,43 @@
+{
+  "alg": "ECDH-ES+A256KW",
+  "enc": "A256GCM",
+  "description": "The same JWE; the private key is a different key of the same type. Decryption must fail (ML-KEM rejects implicitly: the failure is the AEAD tag / key unwrap, not the KEM).",
+  "recipient_public_jwk": {
+    "kty": "EC",
+    "x": "lq_1W68Cw62kR9faE9Xez8yLcpOMcyHGbAF7T4f-aCeB3oyR1zsFZ3Ru8x1q3b7v",
+    "y": "BvRRLH2IMIXEHifQ9Af5n3Yle7-mBSejxoi9UMjS9LDZliv9RLXI-6W5A1vehaAu",
+    "crv": "P-384",
+    "use": "enc",
+    "kid": "client-enc-ec-P-384"
+  },
+  "recipient_private_jwk": {
+    "kty": "EC",
+    "x": "lq_1W68Cw62kR9faE9Xez8yLcpOMcyHGbAF7T4f-aCeB3oyR1zsFZ3Ru8x1q3b7v",
+    "y": "BvRRLH2IMIXEHifQ9Af5n3Yle7-mBSejxoi9UMjS9LDZliv9RLXI-6W5A1vehaAu",
+    "crv": "P-384",
+    "d": "kljrnar321txn2x02DyxCgnU-HbdJ5zixe-SVu17ywveJeMGFKKudj2o1DJTecjQ",
+    "use": "enc",
+    "kid": "client-enc-ec-P-384"
+  },
+  "jwe": "eyJhbGciOiJFQ0RILUVTK0EyNTZLVyIsImVuYyI6IkEyNTZHQ00iLCJ0eXAiOiJKV1QiLCJraWQiOiJjbGllbnQtZW5jLWVjLVAtMzg0IiwiZXBrIjp7Imt0eSI6IkVDIiwiY3J2IjoiUC0zODQiLCJ4IjoiYWNjYnRUSGhwMFpjZ01ib1RFbUV0YzQtN0VuTjJqMlBpQlg3aTg3aV84Y2Z0c21mYXhsbmx5VmZ2T3l2OW5kWCIsInkiOiJ3NnpkRzV4MTlDdXFocDZtcjZFS1Rad1dWaktjLTZYT25rZXRsNFQzb1FubF9pdUI2aGw0SGR3cjRicjYwT0hSIn19.eyn9tb9yyCtpJIDeB7Sq3pS8PHiq68dCLLO2D5ErWLh4147B-IjVcQ.hOO-QQBTRR_AqCP1.W6ycWcHaq1kg_CVtsq2hb_WY4SPbMtZlKIj3Wc4HW6Qvm_dWNkXWeLGsSSUDMCObstjxcvqD-ev0IWlTB355cULNaFwoGUu6kJQyTQGuEqIZOmskOw1hUfGYMp2D6m_Mwiza1nD-8orU5d_V-6oODtJd7nMiLx2o8UXaYLwzHMw6.gK1r8InVwsPaoKfm0sADnQ",
+  "protected_header": {
+    "alg": "ECDH-ES+A256KW",
+    "enc": "A256GCM",
+    "typ": "JWT",
+    "kid": "client-enc-ec-P-384",
+    "epk": {
+      "kty": "EC",
+      "crv": "P-384",
+      "x": "accbtTHhp0ZcgMboTEmEtc4-7EnN2j2PiBX7i87i_8cftsmfaxlnlyVfvOyv9ndX",
+      "y": "w6zdG5x19Cuqhp6mr6EKTZwWVjKc-6XOnketl4T3oQnl_iuB6hl4Hdwr4br60OHR"
+    }
+  },
+  "segment_octets": {
+    "encrypted_key": 40,
+    "iv": 12,
+    "ciphertext": 129,
+    "tag": 16
+  },
+  "plaintext": "{\"iss\":\"https://as.example.test\",\"sub\":\"user-1\",\"aud\":\"outbound-client\",\"iat\":1797033600,\"exp\":1797033900,\"nonce\":\"n-0S6_WzA2Mj\"}",
+  "expect": "fails"
+}

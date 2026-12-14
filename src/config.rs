@@ -35,7 +35,7 @@ fn secret_value(raw: &str, base_dir: &str, what: &str) -> Result<String, OidcErr
 }
 
 fn key_value(raw: &str, base_dir: &str, what: &str) -> Result<String, OidcError> {
-    if raw.starts_with("env:") || raw.starts_with("file:") || raw.contains("-----BEGIN") {
+    if raw.starts_with("env:") || raw.starts_with("file:") || raw.contains("-----BEGIN") || raw.trim_start().starts_with('{') {
         secret_value(raw, base_dir, what)
     } else {
         read_path(raw, base_dir, what)
@@ -233,10 +233,9 @@ pub fn resolve_config(raw: &JsonMap, base_dir: &str) -> Result<Resolved, OidcErr
     if !private_key.is_empty() {
         out.insert("privateKeyPem".into(), Value::String(private_key));
     }
+    // No default: the key decides (RS256 for an RSA key, as before).
     if let Some(alg) = raw.get("privateKeyAlg").filter(|v| !v.is_null()).map(sprint).filter(|v| !v.is_empty()) {
         out.insert("privateKeyAlg".into(), Value::String(alg));
-    } else {
-        out.insert("privateKeyAlg".into(), Value::String("RS256".into()));
     }
     out.insert("tokenEndpointAuthMethod".into(), Value::String(method));
     out.insert("redirectUri".into(), Value::String(checked_redirect));
@@ -247,13 +246,26 @@ pub fn resolve_config(raw: &JsonMap, base_dir: &str) -> Result<Resolved, OidcErr
     if let Some(alg) = raw.get("idTokenSignedResponseAlg").filter(|v| !v.is_null()).map(sprint).filter(|v| !v.is_empty()) {
         out.insert("idTokenSignedResponseAlg".into(), Value::String(alg));
     }
-    for key in ["par", "dpop", "idTokenSigningAlgs", "requireIdTokenTypAndAtHash", "acrValues", "clockToleranceSec", "maxIdTokenAgeSec", "sessionMaxEntries", "sessionTtlSec", "pep"] {
+    for key in ["par", "dpop", "idTokenSigningAlgs", "requireIdTokenTypAndAtHash", "acrValues", "clockToleranceSec", "maxIdTokenAgeSec", "sessionMaxEntries", "sessionTtlSec", "pep", "dpopAlg", "allowCbcJwe"] {
         if let Some(value) = raw.get(key).filter(|v| !v.is_null()) {
             out.insert(key.into(), value.clone());
         }
     }
     if let Some(dpop_key) = dpop_key {
         out.insert("dpopKey".into(), Value::String(dpop_key));
+    }
+    // decryptionKeys: a JWK Set, an array of private JWKs, or text naming one
+    // (env:NAME, file:PATH, a path, or the JSON itself).
+    match raw.get("decryptionKeys").filter(|v| !v.is_null()) {
+        None => {}
+        Some(Value::String(text)) => {
+            let body = key_value(text, base_dir, "decryptionKeys")?;
+            let parsed: Value = serde_json::from_str(&body).map_err(|err| OidcError::new("config", format!("decryptionKeys is not a JWK Set: {err}")))?;
+            out.insert("decryptionKeys".into(), parsed);
+        }
+        Some(other) => {
+            out.insert("decryptionKeys".into(), other.clone());
+        }
     }
     out.insert("allowInsecure".into(), Value::Bool(allow_insecure));
     if let Some(tls_ca) = tls_ca {
@@ -362,7 +374,7 @@ pub fn apply_defaults(config: &mut JsonMap) -> Result<(), OidcError> {
         }
     }
     if let Some(raw) = config.get("dpopKey").filter(|v| !v.is_null()).map(sprint).filter(|v| !v.is_empty()) {
-        if !raw.contains("-----BEGIN") {
+        if !raw.contains("-----BEGIN") && !raw.trim_start().starts_with('{') {
             let pem = key_value(&raw, ".", "the DPoP key")?;
             config.insert("dpopKey".into(), Value::String(pem));
         }
@@ -381,6 +393,25 @@ pub fn apply_defaults(config: &mut JsonMap) -> Result<(), OidcError> {
         config.insert("postLogoutRedirectUri".into(), Value::String(check_redirect(&post, "postLogoutRedirectUri")?));
     }
     Ok(())
+}
+
+/// The private decryption JWKs of `decryptionKeys` (a JWK Set or an array),
+/// each checked: type, private part, public part matching, RSA >= 2048 bits.
+pub fn decryption_keys(value: Option<&Value>) -> Result<Vec<JsonMap>, OidcError> {
+    let list = match value.filter(|v| !v.is_null()) {
+        None => return Ok(Vec::new()),
+        Some(Value::Array(items)) => items.clone(),
+        Some(Value::Object(set)) if set.get("keys").is_some_and(Value::is_array) => set["keys"].as_array().cloned().unwrap_or_default(),
+        Some(Value::Object(one)) if one.contains_key("kty") => vec![Value::Object(one.clone())],
+        Some(_) => return Err(OidcError::new("config", "decryptionKeys must be a JWK Set or a list of private JWKs")),
+    };
+    let mut out = Vec::new();
+    for item in list {
+        let jwk = item.as_object().cloned().ok_or_else(|| OidcError::new("config", "decryptionKeys holds something that is not a JWK"))?;
+        crate::jwe::check_key(&jwk).map_err(|err| OidcError::new("config", err.0))?;
+        out.push(jwk);
+    }
+    Ok(out)
 }
 
 pub fn read_config_file(path: &str) -> Result<Resolved, OidcError> {
