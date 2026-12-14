@@ -3,6 +3,7 @@
 - section: Start here
   items:
     - { title: Overview, url: / }
+    - { title: Signature and encryption algorithms, url: /algorithms.html }
     - { title: Using the iya-sts Remote PEP, url: /remote-pep.html }
 
 - section: Source

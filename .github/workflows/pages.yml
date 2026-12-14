@@ -51,6 +51,7 @@ jobs:
           {
             printf -- '---\ntitle: %s\n---\n\n' "${GITHUB_REPOSITORY#*/}"
             sed -e 's#](docs/remote-pep\.md#](remote-pep.md#g' \
+                -e 's#](docs/algorithms\.md#](algorithms.md#g' \
                 -e "s#](\.github/#](${BLOB}/.github/#g" \
                 README.md
           } > _site_src/index.md
@@ -67,7 +68,7 @@ jobs:
 
       - name: Check the site
         run: |
-          for page in index.html remote-pep.html; do
+          for page in index.html algorithms.html remote-pep.html; do
             [ -f "_site/$page" ] || { echo "_site/$page is missing." >&2; find _site -maxdepth 2 -type f | head; exit 1; }
           done
 
