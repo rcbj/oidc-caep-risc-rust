@@ -5,6 +5,8 @@
 FROM rust:1-bookworm AS test
 WORKDIR /src
 COPY . .
+# The install script's own tests (scripts/test_*.py), with the HTTP layer stubbed.
+RUN python3 -B -m unittest discover -s scripts -p 'test_*.py'
 RUN cargo test --all-features && cargo build --lib
 
 FROM rust:1-bookworm AS build
