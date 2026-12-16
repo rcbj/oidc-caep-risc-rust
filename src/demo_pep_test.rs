@@ -133,16 +133,16 @@ fn sign_in(demo: &Demo, user: &str, acr: Option<&str>) -> String {
     demo.op.sign_in_as(user, acr);
     let login = call(demo, "GET", "/login", "");
     assert_eq!(login.status, 302, "{}", login.body);
-    let txn = login.cookie("oidc_txn");
+    let txn = login.cookie("oidc_caep_risc_rust_txn");
     assert!(!txn.is_empty(), "/login set the transaction cookie");
     let (status, back) = manual(&login.header("location"));
     assert_eq!(status, 302, "the provider sent the browser back");
     let query = back.split_once('?').map(|(_, q)| q).unwrap_or("");
-    let done = call(demo, "GET", &format!("/callback?{query}"), &format!("oidc_txn={txn}"));
+    let done = call(demo, "GET", &format!("/callback?{query}"), &format!("oidc_caep_risc_rust_txn={txn}"));
     assert_eq!(done.status, 303, "the sign-in completed: {}", done.body);
-    let session = done.cookie("oidc_session");
+    let session = done.cookie("oidc_caep_risc_rust_sid");
     assert!(!session.is_empty(), "the session cookie is set");
-    let cookie = format!("oidc_session={session}");
+    let cookie = format!("oidc_caep_risc_rust_sid={session}");
     let home = call(demo, "GET", "/", &cookie);
     assert!(home.heading().contains(user), "signed in as {user}: {}", home.heading());
     cookie
@@ -280,7 +280,7 @@ fn signed_out_is_401_on_both_pages() {
         let page = call(&demo, method, path, "");
         assert_eq!(page.status, 401, "{method} {path}: {}", page.body);
         assert_eq!(page.heading(), "Sign in first", "{method} {path}");
-        let stale = call(&demo, method, path, "oidc_session=not-a-session");
+        let stale = call(&demo, method, path, "oidc_caep_risc_rust_sid=not-a-session");
         assert_eq!(stale.status, 401, "{method} {path} with an unknown session");
     }
     // Signed in, then signed out from the menu's form.

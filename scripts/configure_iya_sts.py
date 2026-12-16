@@ -513,6 +513,128 @@ def _errors_of(body):
     return [str(item) for item in errors]
 
 
+TRANSACTION_HEADER = "Iya-Transaction-ID"
+# How many times a create refused with 429 (transaction_rate) is tried.
+TRANSACTION_TRIES = 6
+
+
+class AdminTransactions:
+    """Iya-Transaction-ID for the /admin-api operations iya-sts marks.
+
+    In product mode iya-sts's transactions.enforce is on, and an operation the index
+    (GET <base>/admin-api) marks with "transaction": {"type": "api"}, such as
+    roles/add-member and users/set-password, is refused with 400 transaction_required
+    unless it carries an Iya-Transaction-ID. Before each such call an identifier is
+    created (POST <base>/admin-api/transactions) with THE SAME access token that makes
+    the call, because a program's identifier is bound to that token's jti, and it is
+    used once. When the index cannot be read, or the create is refused (an iya-sts
+    without rcbj/iya-sts#2761 answers 403 transaction_forbidden), the call is made
+    without the header; under warn or off it runs. Neither the identifier nor the
+    status handle is ever printed: both are secrets.
+
+    call(url, method, headers, body) answers {"status", "body"} and raises
+    RuntimeError for a 401 or 403, as _json_call does.
+    """
+
+    def __init__(self, base, call, sleep=None):
+        self.base = base
+        self.call = call
+        self.sleep = sleep or __import__("time").sleep
+        self.marked = None
+        self.refused = False
+        self.last_refusal = None
+
+    def _load(self, bearer):
+        if self.marked is not None:
+            return
+        self.marked = {}
+        try:
+            answer = self.call(f"{self.base}/admin-api", "GET",
+                               {"accept": "application/json", "authorization": f"Bearer {bearer}"}, None)
+        except RuntimeError as err:
+            print(f"The /admin-api index could not be read ({str(err)[:120]}); no transaction identifiers will be sent.")
+            return
+        operations = answer["body"].get("operations") if answer["status"] == 200 else None
+        if not isinstance(operations, list):
+            print(f"The /admin-api index answered {answer['status']} without operations; no transaction identifiers will be sent.")
+            return
+        for row in operations:
+            if not isinstance(row, dict):
+                continue
+            marked = row.get("transaction")
+            path = str(row.get("path") or "")
+            operation = str(row.get("operationId") or "")
+            if not isinstance(marked, dict) or marked.get("type") != "api" or not operation or "/admin-api" not in path:
+                continue
+            # The path from /admin-api on, so a realm's index and the default realm's agree.
+            self.marked[(str(row.get("method") or "").upper(), path[path.index("/admin-api"):])] = operation
+
+    def headers_for(self, bearer, method, path):
+        """The Iya-Transaction-ID header for a call to path (from /admin-api on), or none."""
+        self._load(bearer)
+        operation = self.marked.get((method.upper(), path.split("?", 1)[0]))
+        if not operation or self.refused:
+            return {}
+        for attempt in range(TRANSACTION_TRIES):
+            try:
+                answer = self.call(
+                    f"{self.base}/admin-api/transactions", "POST",
+                    {"accept": "application/json", "authorization": f"Bearer {bearer}",
+                     "content-type": "application/json"},
+                    json.dumps({"operation": operation, "type": "api"}),
+                )
+                status = answer["status"]
+                identifier = answer["body"].get("transactionId")
+            except RuntimeError:
+                status, identifier = "a refusal", None
+            if status != 429 or attempt == TRANSACTION_TRIES - 1:
+                break
+            # transaction_rate: iya-sts counts creates per caller in a window, and every
+            # program using this management client shares that budget. Wait and try again.
+            wait = answer["body"].get("retryAfterS")
+            wait = wait if isinstance(wait, (int, float)) and 0 < wait <= 60 else 2 ** attempt
+            print(f"iya-sts is creating no more transaction identifiers for a moment (429); waiting {wait} s.")
+            self.sleep(wait)
+        if status not in (200, 201) or not isinstance(identifier, str) or not identifier:
+            # An older iya-sts cannot create one for a program; the calls go without it.
+            # A 429 is a moment's budget, not that, so the next marked call tries again.
+            self.refused = status != 429
+            self.last_refusal = status
+            print(f"iya-sts did not create a transaction identifier ({status}); marked calls are made without one.")
+            return {}
+        return {TRANSACTION_HEADER: identifier}
+
+
+def transaction_required(answer):
+    """True when iya-sts refused a call for want of an Iya-Transaction-ID."""
+    body = answer.get("body") or {}
+    words = " ".join([str(body.get("error") or "")] + _errors_of(body))
+    return answer.get("status") == 400 and "transaction_required" in words
+
+
+def admin_call(transactions, call, base, bearer, path, body=None, method="POST"):
+    """One /admin-api call, with an Iya-Transaction-ID when the operation is marked."""
+    headers = {"accept": "application/json", "authorization": f"Bearer {bearer}"}
+    payload = None
+    if body is not None:
+        headers["content-type"] = "application/json"
+        payload = json.dumps(body)
+    headers.update(transactions.headers_for(bearer, method, f"/admin-api{path}"))
+    answer = call(f"{base}/admin-api{path}", method, headers, payload)
+    if transaction_required(answer):
+        raise RuntimeError(
+            f"{method} {base}/admin-api{path} was refused: transaction_required. This iya-sts enforces "
+            "transaction identifiers (transactions.enforce is on, as in product mode) and did not give this "
+            "script one. Run an iya-sts that includes rcbj/iya-sts#2761, which lets a client-credentials token "
+            "create one, or set the realm's transactions.enforce to warn "
+            "(POST /admin-api/config/set {\"key\":\"transactions.enforce\",\"value\":\"warn\"}), then run this again."
+            + (" The last create was refused with 429: too many identifiers were created for this management "
+               "client in the last minute, so waiting a minute and running this again may be enough."
+               if transactions.last_refusal == 429 else "")
+        )
+    return answer
+
+
 def _mint_admin_token(base, ca, secret, scope="admin:read admin:write"):
     import base64
     form = f"grant_type=client_credentials&scope={quote(scope)}&resource={quote(base + '/admin-api', safe='')}"
@@ -801,6 +923,11 @@ def main(argv=None):
     token = _mint_admin_token(base, ca, admin_secret)
     security_token = []
 
+    def admin_send(url, method, headers, payload):
+        return _json_call(url, ca, method, headers, payload)
+
+    transactions = AdminTransactions(base, admin_send)
+
     def api(path, body=None, method="POST", security=False):
         # A change iya-sts counts as security (a Directory > Policies policy,
         # such as the realm's custom attributes) needs admin:security, held
@@ -812,12 +939,7 @@ def main(argv=None):
             if not security_token:
                 security_token.append(_mint_admin_token(base, ca, admin_secret, "admin:read admin:security"))
             bearer = security_token[0]
-        headers = {"accept": "application/json", "authorization": f"Bearer {bearer}"}
-        payload = None
-        if body is not None:
-            headers["content-type"] = "application/json"
-            payload = json.dumps(body)
-        return _json_call(f"{base}/admin-api{path}", ca, method, headers, payload)
+        return admin_call(transactions, admin_send, base, bearer, path, body, method)
 
     minted = not on_disk
     secret = on_disk or __import__("secrets").token_urlsafe(32)

@@ -257,7 +257,7 @@ fn fill_from_userinfo(app: &Arc<App>, rp: &RelyingParty, sid: &str, login: &mut 
 }
 
 fn session_userinfo(app: &Arc<App>, request: Request) {
-    let sid = cookie_value(&request, "oidc_session");
+    let sid = cookie_value(&request, "oidc_caep_risc_rust_sid");
     let (rp, _) = relying_party(app);
     let (Some(rp), Some(_)) = (rp, session_of(app, &request)) else {
         redirect(request, 303, "/", &[]);
@@ -278,7 +278,7 @@ fn session_userinfo(app: &Arc<App>, request: Request) {
 /// `POST /session/refresh`: refreshes now, whatever is left, and caches the
 /// new tokens.
 fn session_refresh(app: &Arc<App>, request: Request) {
-    let sid = cookie_value(&request, "oidc_session");
+    let sid = cookie_value(&request, "oidc_caep_risc_rust_sid");
     let (rp, _) = relying_party(app);
     let (Some(rp), Some(_)) = (rp, session_of(app, &request)) else {
         redirect(request, 303, "/", &[]);
@@ -672,7 +672,7 @@ fn home(app: &Arc<App>, request: Request) {
     if let Some(session) = session {
         let login = &session.login;
         let who = display_name(login);
-        let sid = cookie_value(&request, "oidc_session");
+        let sid = cookie_value(&request, "oidc_caep_risc_rust_sid");
         let notice = match query_param(request.url(), "done").as_str() {
             "refreshed" => "The tokens were refreshed.",
             "refresh-refused" => "The refresh was refused; see the Token cache.",
@@ -800,14 +800,14 @@ fn login(app: &Arc<App>, request: Request) {
     match asked {
         Ok(txn) => {
             let sealed = seal(app, &json!({"state": txn.state, "nonce": txn.nonce, "code_verifier": txn.code_verifier, "redirect_uri": txn.redirect_uri, "acr_values": txn.acr_values}).to_string());
-            redirect(request, 302, &txn.url, &[cookie(app, "oidc_txn", &sealed, "/callback", 600)]);
+            redirect(request, 302, &txn.url, &[cookie(app, "oidc_caep_risc_rust_txn", &sealed, "/callback", 600)]);
         }
         Err(err) => respond(request, 500, "text/html; charset=utf-8", &page("Error", &format!("<h1>Something went wrong</h1><p class=\"problem\">{}</p>", esc(&err.to_string()))), &[]),
     }
 }
 
 fn callback(app: &Arc<App>, request: Request, url: &str) {
-    let clear = cookie(app, "oidc_txn", "", "/callback", 0);
+    let clear = cookie(app, "oidc_caep_risc_rust_txn", "", "/callback", 0);
     let (rp, err) = relying_party(app);
     let Some(rp) = rp else {
         respond(request, 500, "text/html; charset=utf-8", &page("Error", &format!("<h1>Something went wrong</h1><p class=\"problem\">{}</p>", esc(&err.unwrap_or_default()))), &[clear]);
@@ -819,7 +819,7 @@ fn callback(app: &Arc<App>, request: Request, url: &str) {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
         query.insert(decode(k), decode(v));
     }
-    let Some(txn_raw) = unseal(app, &cookie_value(&request, "oidc_txn")) else {
+    let Some(txn_raw) = unseal(app, &cookie_value(&request, "oidc_caep_risc_rust_txn")) else {
         respond(request, 400, "text/html; charset=utf-8", &page("Sign-in failed", "<h1>Sign-in failed</h1><p class=\"problem\">validation: this callback is not a sign-in this browser started</p><p><a href=\"/\">Start again</a></p>"), &[clear]);
         return;
     };
@@ -861,7 +861,7 @@ fn callback(app: &Arc<App>, request: Request, url: &str) {
                 }
                 receiver.track(session);
             }
-            redirect(request, 303, "/", &[clear, cookie(app, "oidc_session", &sid, "/", 8 * 3600)]);
+            redirect(request, 303, "/", &[clear, cookie(app, "oidc_caep_risc_rust_sid", &sid, "/", 8 * 3600)]);
         }
         Err(err) => {
             let what = format!("{}: {err}", err.code);
@@ -871,8 +871,8 @@ fn callback(app: &Arc<App>, request: Request, url: &str) {
 }
 
 fn logout(app: &Arc<App>, request: Request) {
-    if let Some(sid) = cookie_value(&request, "oidc_session").is_empty().then_some(String::new()).filter(|s| !s.is_empty()).or_else(|| {
-        let sid = cookie_value(&request, "oidc_session");
+    if let Some(sid) = cookie_value(&request, "oidc_caep_risc_rust_sid").is_empty().then_some(String::new()).filter(|s| !s.is_empty()).or_else(|| {
+        let sid = cookie_value(&request, "oidc_caep_risc_rust_sid");
         if sid.is_empty() { None } else { Some(sid) }
     }) {
         app.sessions.lock().unwrap().remove(&sid);
@@ -884,7 +884,7 @@ fn logout(app: &Arc<App>, request: Request) {
             receiver.untrack(&sid);
         }
     }
-    redirect(request, 303, "/", &[cookie(app, "oidc_session", "", "/", 0)]);
+    redirect(request, 303, "/", &[cookie(app, "oidc_caep_risc_rust_sid", "", "/", 0)]);
 }
 
 /// The relying party, made once. The receiver is MADE under the same lock,
@@ -1112,7 +1112,7 @@ pub(crate) fn sessions_of_subject(app: &Arc<App>, subject: &HashMap<String, Stri
 }
 
 fn session_of(app: &Arc<App>, request: &Request) -> Option<Session> {
-    let sid = cookie_value(request, "oidc_session");
+    let sid = cookie_value(request, "oidc_caep_risc_rust_sid");
     let mut sessions = app.sessions.lock().unwrap();
     let session = sessions.get(&sid)?;
     if session.expires <= now() {
