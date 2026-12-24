@@ -219,6 +219,7 @@ pub(crate) fn write_res(stream: &mut TcpStream, status: u16, extra: &[(String, S
         400 => "Bad Request",
         401 => "Unauthorized",
         404 => "Not Found",
+        431 => "Request Header Fields Too Large",
         _ => "OK",
     };
     let mut head = format!("HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
@@ -804,10 +805,24 @@ pub(crate) fn read_proof(proof: &str) -> Option<Proof> {
     }
     let header: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[0]).ok()?).ok()?;
     let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[1]).ok()?).ok()?;
-    if header.get("typ")?.as_str()? != "dpop+jwt" || header.get("alg")?.as_str()? != "ES256" {
+    let alg = header.get("alg")?.as_str()?;
+    if header.get("typ")?.as_str()? != "dpop+jwt" || !["ES256", "ML-DSA-87"].contains(&alg) {
         return None;
     }
     let jwk = header.get("jwk")?;
+    if alg == "ML-DSA-87" {
+        // The library's own verifier and thumbprint, which outbound_test.rs holds for every algorithm.
+        let jwk = jwk.as_object()?;
+        let sig = URL_SAFE_NO_PAD.decode(parts[2]).ok()?;
+        if jwk.contains_key("priv") || !crate::sigalg::verify_jwk(jwk, alg, format!("{}.{}", parts[0], parts[1]).as_bytes(), &sig) {
+            return None;
+        }
+        for name in ["jti", "htm", "htu", "iat"] {
+            claims.get(name)?;
+        }
+        let jkt = crate::sigsign::jwk_thumbprint(jwk);
+        return Some(Proof { claims, jkt });
+    }
     if jwk.get("kty")?.as_str()? != "EC" || jwk.get("crv")?.as_str()? != "P-256" || jwk.get("d").is_some() {
         return None;
     }
