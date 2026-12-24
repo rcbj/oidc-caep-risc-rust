@@ -146,6 +146,10 @@ pub(crate) struct OpCfg {
     fail_refresh: bool,
     /// The `sub` of the next sign-in; `user-1` when unset.
     subject: Option<String>,
+    /// Pads access tokens with filler to this many characters, the size of a real post-quantum JWT.
+    access_token_length: usize,
+    /// UserInfo reads the request and answers this status, as a server that refuses it does.
+    userinfo_status: Option<u16>,
 }
 
 impl Default for OpCfg {
@@ -167,6 +171,8 @@ impl Default for OpCfg {
             token_type: None,
             fail_refresh: false,
             subject: None,
+            access_token_length: 0,
+            userinfo_status: None,
         }
     }
 }
@@ -178,6 +184,8 @@ struct Seen {
     body: HashMap<String, String>,
     query: HashMap<String, String>,
     authorization: String,
+    /// The DPoP header as it arrived.
+    dpop: String,
     proof: Option<Value>,
     proof_jkt: Option<String>,
 }
@@ -281,6 +289,7 @@ fn op_handle(op: &Op, req: &Req) -> (u16, Vec<(String, String)>, Vec<u8>) {
         body: form(&req.body),
         query: req.query.clone(),
         authorization: req.headers.get("authorization").cloned().unwrap_or_default(),
+        dpop: raw_proof.clone().unwrap_or_default(),
         proof: proof.as_ref().map(|p| p.claims.clone()),
         proof_jkt: proof.as_ref().map(|p| p.jkt.clone()),
     });
@@ -340,6 +349,9 @@ fn op_handle(op: &Op, req: &Req) -> (u16, Vec<(String, String)>, Vec<u8>) {
             (302, vec![("Location".into(), location)], Vec::new())
         }
         "/userinfo" => {
+            if let Some(status) = cfg.userinfo_status {
+                return json_res(status, json!({"error": "refused"}));
+            }
             let auth = req.headers.get("authorization").cloned().unwrap_or_default();
             let (scheme, token) = auth.split_once(' ').unwrap_or(("", ""));
             let Some((claims, bound)) = op.access.lock().unwrap().get(token).cloned() else {
@@ -406,7 +418,7 @@ fn op_token(op: &Op, cfg: &OpCfg, req: &Req, jkt: &str) -> (u16, Vec<(String, St
 }
 
 fn mint(op: &Op, cfg: &OpCfg, row: &HashMap<String, String>, jkt: &str, token_type: &str) -> Value {
-    let access = format!("at-{}", rand::random::<u64>());
+    let access = format!("{:x<1$}", format!("at-{}", rand::random::<u64>()), cfg.access_token_length);
     let refresh = format!("rt-{}", rand::random::<u64>());
     let subject = cfg.subject.clone().unwrap_or_else(|| "user-1".into());
     let mut payload = json!({
@@ -631,6 +643,48 @@ fn a_nonce_is_retried_only_once() {
     let err = rp.userinfo(&login.access_token, &login.token_type, &login.subject).unwrap_err();
     assert_eq!(err.oauth_error, "invalid_token");
     assert_eq!(seen(op, "/userinfo").len() - before, 2, "one request and one retry");
+}
+
+/// The length of a real access token iya-sts signs with ML-DSA-87. The stub's token is filler of that length.
+const ML_DSA_87_TOKEN_LENGTH: usize = 7000;
+
+/// A relying party with an ML-DSA-87 DPoP key, signed in with an access token of that length:
+/// about 18 KB of headers (rcbj/iya-sts#3238).
+fn large_sign_in() -> (&'static Op, RelyingParty, Login) {
+    let op = start_op(OpCfg { dpop_algs: Some(vec!["ML-DSA-87".into()]), access_token_length: ML_DSA_87_TOKEN_LENGTH, ..OpCfg::default() });
+    let rp = rp_for(op, json!({"dpop": "always", "dpopAlg": "ML-DSA-87"}));
+    let login = sign_in(&rp).unwrap();
+    assert_eq!(login.access_token.len(), ML_DSA_87_TOKEN_LENGTH);
+    (op, rp, login)
+}
+
+#[test]
+fn an_ml_dsa_87_request_over_16_kb_is_sent_whole() {
+    let (op, rp, login) = large_sign_in();
+    let info = rp.userinfo(&login.access_token, &login.token_type, &login.subject).unwrap();
+    assert_eq!(info["sub"], "user-1");
+    let calls = seen(op, "/userinfo");
+    assert_eq!(calls.len(), 1);
+    let call = &calls[0];
+    assert!(call.authorization == format!("DPoP {}", login.access_token), "the Authorization header arrived as {} characters", call.authorization.len());
+    // read_proof verified the proof's signature, which covers all of it. An ML-DSA-87 signature is 4627 octets.
+    assert_eq!(call.proof.as_ref().unwrap()["ath"], ath_of(&login.access_token));
+    assert_eq!(call.proof_jkt, rp.dpop_jkt());
+    let signature = URL_SAFE_NO_PAD.decode(call.dpop.rsplit('.').next().unwrap()).unwrap();
+    assert_eq!(signature.len(), 4627);
+    let size = call.authorization.len() + call.dpop.len();
+    println!("Authorization and DPoP headers: {size} characters");
+    assert!(size > 16_384, "the two headers are only {size} characters");
+}
+
+#[test]
+fn a_431_to_a_large_request_names_the_status() {
+    let (op, rp, login) = large_sign_in();
+    op.cfg.lock().unwrap().userinfo_status = Some(431);
+    let err = rp.userinfo(&login.access_token, &login.token_type, &login.subject).unwrap_err();
+    assert_eq!(err.to_string(), "userinfo answered 431");
+    assert_eq!(err.code, "protocol");
+    assert_eq!(seen(op, "/userinfo").len(), 1, "asked once: the refusal is not retried");
 }
 
 #[test]

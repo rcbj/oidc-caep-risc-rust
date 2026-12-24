@@ -66,6 +66,10 @@ The crate signs two things: the `private_key_jwt` client assertion and the DPoP 
 
 Every offered algorithm is tested: `src/outbound_test.rs` signs a DPoP proof and a client assertion with each and verifies it with the crate's own verifier, and `src/sigsign.rs`'s tests round-trip each key through JWK and PKCS#8. Those artifacts were also checked by iya-sts's own verifiers (sig-interop-vectors' `outbound/tools/sts-verify.mjs`, image `iya-sts:outbound-5a5d6aa`): all accepted in development and product mode (ES256K is refused in product unless the realm lists it, as iya-sts documents).
 
+### Request size with post-quantum DPoP
+
+A request bound with DPoP carries the access token and the proof in its headers, and post-quantum signatures make both large: about 18,200 characters when both are signed with ML-DSA-87, and about 13,500 with ML-DSA-65. This library sends such a request whole. The API or proxy that receives it must accept at least 32 KB of request headers; many stop at 8 or 16 KB by default and answer 431 (`userinfo` then returns an `OidcError` that names the status). Until yours accepts that much, `dpopAlg` can stay classical (`ES256`, the default).
+
 ## Encryption algorithms
 
 The crate encrypts nothing. It decrypts JWE ID Tokens and UserInfo responses (`src/jwe.rs`) when `decryptionKeys` is set: a five-part token is opened, and what is inside must be a signed JWT (nested, `cty` `JWT`), which then goes through the ordinary ID Token or UserInfo validation (an unsigned, encrypted-only token is refused). Without `decryptionKeys` an encrypted token is refused, never read. Tokens kept in the session cache are held in memory as they arrived. TLS is the platform's: `ureq` with `native-tls` (OpenSSL on Linux), with the provider's chain from `tlsCa` when set.
