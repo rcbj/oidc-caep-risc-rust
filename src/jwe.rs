@@ -20,15 +20,16 @@
 //! RSA1_5 are refused. Every failure after the header is read is the one
 //! error [`DECRYPT_FAILED`], whatever went wrong (no padding or key oracle).
 
-use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::aead::KeyInit;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use hmac::{Hmac, Mac};
 use p256::elliptic_curve::sec1::ToSec1Point;
 use rsa::traits::PublicKeyParts;
 use rsa::{BoxedUint, PrivateKey as RsaPrivateKey};
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256, Sha384, Sha512};
+
+use crate::cryptotable::{self, Kind, Provider};
+use crate::joseprovider;
 
 /// The one message for every decryption failure.
 pub const DECRYPT_FAILED: &str = "the encrypted token could not be decrypted";
@@ -197,28 +198,6 @@ pub fn mlkem_kdf_input(algorithm_id: &str, out_len: usize) -> Vec<u8> {
     x
 }
 
-/// RFC 7518 section 4.6.2 Concat KDF with SHA-256.
-fn concat_kdf(z: &[u8], algorithm_id: &str, apu: &[u8], apv: &[u8], out_len: usize) -> Vec<u8> {
-    let mut other = Vec::new();
-    for field in [algorithm_id.as_bytes(), apu, apv] {
-        other.extend_from_slice(&(field.len() as u32).to_be_bytes());
-        other.extend_from_slice(field);
-    }
-    other.extend_from_slice(&((out_len * 8) as u32).to_be_bytes());
-    let mut out = Vec::new();
-    let mut counter = 1u32;
-    while out.len() < out_len {
-        let mut h = Sha256::new();
-        h.update(counter.to_be_bytes());
-        h.update(z);
-        h.update(&other);
-        out.extend_from_slice(&h.finalize());
-        counter += 1;
-    }
-    out.truncate(out_len);
-    out
-}
-
 fn aes_kw_unwrap(kek: &[u8], wrapped: &[u8]) -> Option<Vec<u8>> {
     if wrapped.len() < 24 || wrapped.len() % 8 != 0 {
         return None;
@@ -231,72 +210,6 @@ fn aes_kw_unwrap(kek: &[u8], wrapped: &[u8]) -> Option<Vec<u8>> {
         _ => return None,
     };
     Some(out)
-}
-
-// ---------------------------------------------------------------------------
-// Content decryption.
-
-fn constant_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
-fn decrypt_content(enc: &str, cek: &[u8], iv: &[u8], ciphertext: &[u8], tag: &[u8], aad: &[u8]) -> Option<Vec<u8>> {
-    if cek_len(enc)? != cek.len() {
-        return None;
-    }
-    match enc {
-        "A128GCM" | "A192GCM" | "A256GCM" => {
-            if iv.len() != 12 || tag.len() != 16 {
-                return None;
-            }
-            let mut msg = ciphertext.to_vec();
-            msg.extend_from_slice(tag);
-            let nonce = aes_gcm::Nonce::try_from(iv).ok()?;
-            let payload = Payload { msg: &msg, aad };
-            match enc {
-                "A128GCM" => aes_gcm::Aes128Gcm::new_from_slice(cek).ok()?.decrypt(&nonce, payload).ok(),
-                "A192GCM" => aes_gcm::AesGcm::<aes::Aes192, aes_gcm::aead::consts::U12>::new_from_slice(cek).ok()?.decrypt(&nonce, payload).ok(),
-                _ => aes_gcm::Aes256Gcm::new_from_slice(cek).ok()?.decrypt(&nonce, payload).ok(),
-            }
-        }
-        _ => {
-            // RFC 7518 section 5.2: MAC_KEY || ENC_KEY, tag = first half of the HMAC.
-            let half = cek.len() / 2;
-            let (mac_key, enc_key) = cek.split_at(half);
-            if iv.len() != 16 || tag.len() != half || ciphertext.is_empty() || ciphertext.len() % 16 != 0 {
-                return None;
-            }
-            let al = ((aad.len() as u64) * 8).to_be_bytes();
-            let mac = |data: &[&[u8]]| -> Option<Vec<u8>> {
-                macro_rules! run {
-                    ($h:ty) => {{
-                        let mut m = <Hmac<$h> as hmac::KeyInit>::new_from_slice(mac_key).ok()?;
-                        for d in data {
-                            m.update(d);
-                        }
-                        m.finalize().into_bytes().to_vec()
-                    }};
-                }
-                Some(match half {
-                    16 => run!(Sha256),
-                    24 => run!(Sha384),
-                    _ => run!(Sha512),
-                })
-            };
-            let full = mac(&[aad, iv, ciphertext, &al])?;
-            if !constant_eq(&full[..half], tag) {
-                return None;
-            }
-            use cbc::cipher::{BlockModeDecrypt, KeyIvInit};
-            let mut buf = ciphertext.to_vec();
-            let plain = match half {
-                16 => cbc::Decryptor::<aes::Aes128>::new_from_slices(enc_key, iv).ok()?.decrypt_padded::<cbc::cipher::block_padding::Pkcs7>(&mut buf).ok()?.to_vec(),
-                24 => cbc::Decryptor::<aes::Aes192>::new_from_slices(enc_key, iv).ok()?.decrypt_padded::<cbc::cipher::block_padding::Pkcs7>(&mut buf).ok()?.to_vec(),
-                _ => cbc::Decryptor::<aes::Aes256>::new_from_slices(enc_key, iv).ok()?.decrypt_padded::<cbc::cipher::block_padding::Pkcs7>(&mut buf).ok()?.to_vec(),
-            };
-            Some(plain)
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -330,30 +243,6 @@ fn mlkem_decaps(level: u16, seed: &[u8; 64], ct: &[u8]) -> Option<Vec<u8>> {
         512 => run!(ml_kem::MlKem512, 768),
         768 => run!(ml_kem::MlKem768, 1088),
         _ => run!(ml_kem::MlKem1024, 1568),
-    })
-}
-
-fn ecdh(jwk: &Map<String, Value>, epk: &Map<String, Value>) -> Option<Vec<u8>> {
-    if text(epk, "kty") != "EC" || text(epk, "crv") != text(jwk, "crv") {
-        return None;
-    }
-    let d = member(jwk, "d")?;
-    let mut point = vec![0x04];
-    point.extend(member(epk, "x")?);
-    point.extend(member(epk, "y")?);
-    macro_rules! run {
-        ($m:ident) => {{
-            let secret = $m::SecretKey::from_slice(&d).ok()?;
-            let public = $m::PublicKey::from_sec1_bytes(&point).ok()?;
-            let shared = $m::ecdh::diffie_hellman(secret.to_nonzero_scalar(), public.as_affine());
-            shared.raw_secret_bytes().to_vec()
-        }};
-    }
-    Some(match text(jwk, "crv") {
-        "P-256" => run!(p256),
-        "P-384" => run!(p384),
-        "P-521" => run!(p521),
-        _ => return None,
     })
 }
 
@@ -478,85 +367,70 @@ pub fn decrypt(token: &str, keys: &[Map<String, Value>], allow_cbc: bool) -> Res
     let named: Vec<&Map<String, Value>> = fitting.iter().copied().filter(|k| !kid.is_empty() && text(k, "kid") == kid).collect();
     let candidates = if named.is_empty() { fitting } else { named };
     for key in candidates {
-        if let Some(plain) = open_with(&parsed, key) {
+        if let Some(plain) = open_with(token, &parsed, key) {
             return Ok((parsed.header.clone(), plain));
         }
     }
     Err(failed())
 }
 
-fn open_with(p: &Parsed, jwk: &Map<String, Value>) -> Option<Vec<u8>> {
+/// Opens the JWE with one key. The provider is the algorithm table's
+/// (`cryptotable.rs`): josekit decrypts every `Standard` row whole, and the
+/// content of every `Iya` row that has an `enc`, with the content key this
+/// crate derives (ML-KEM, HPKE key encryption). Integrated HPKE has no `enc`
+/// and is opened here alone.
+fn open_with(token: &str, p: &Parsed, jwk: &Map<String, Value>) -> Option<Vec<u8>> {
     let alg = text(&p.header, "alg");
     let enc = text(&p.header, "enc");
-    let aad = p.protected.as_bytes();
-    if let Some((n, ke)) = hpke_number(alg) {
+    if cryptotable::provider(Kind::JweAlg, alg) == Some(Provider::Standard) {
+        // The policy above josekit: RSA of 2048 bits or more, and ECDH-ES
+        // direct with no encrypted key.
+        if text(jwk, "kty") == "RSA" && rsa_private(jwk).is_none() {
+            return None;
+        }
+        if alg == "ECDH-ES" && !p.encrypted_key.is_empty() {
+            return None;
+        }
+        return joseprovider::decrypt_compact(token, jwk, alg);
+    }
+    let cek = if let Some((n, ke)) = hpke_number(alg) {
         let sk = hpke_private(jwk, n)?;
         if !ke {
             if !p.iv.is_empty() || !p.tag.is_empty() {
                 return None;
             }
-            return hpke_open(n, &sk, &p.encrypted_key, b"", aad, &p.ciphertext);
+            return hpke_open(n, &sk, &p.encrypted_key, b"", p.protected.as_bytes(), &p.ciphertext);
         }
         let ek = p.header.get("ek").and_then(Value::as_str).and_then(b64u)?;
         let mut info = b"JOSE-HPKE rcpt".to_vec();
         info.push(0xff);
         info.extend_from_slice(enc.as_bytes());
         info.push(0xff);
-        let cek = hpke_open(n, &sk, &ek, &info, b"", &p.encrypted_key)?;
-        return decrypt_content(enc, &cek, &p.iv, &p.ciphertext, &p.tag, aad);
-    }
-    let cek = match alg {
-        "RSA-OAEP-256" => {
-            let key = rsa_private(jwk)?;
-            key.decrypt_blinded(&mut rand::rng(), rsa::Oaep::<Sha256>::new(), &p.encrypted_key).ok()?
-        }
-        "ECDH-ES" | "ECDH-ES+A128KW" | "ECDH-ES+A192KW" | "ECDH-ES+A256KW" => {
-            let epk = p.header.get("epk").and_then(Value::as_object)?;
-            let z = ecdh(jwk, epk)?;
-            let apu = match p.header.get("apu") {
-                Some(v) => b64u(v.as_str()?)?,
-                None => Vec::new(),
+        hpke_open(n, &sk, &ek, &info, b"", &p.encrypted_key)?
+    } else {
+        let (level, kw) = mlkem_level(alg)?;
+        let ct = p.header.get("ek").and_then(Value::as_str).and_then(b64u)?;
+        let ss = mlkem_decaps(level, &mlkem_seed(jwk)?, &ct)?;
+        if kw {
+            let kek_len = match level {
+                512 => 16,
+                768 => 24,
+                _ => 32,
             };
-            let apv = match p.header.get("apv") {
-                Some(v) => b64u(v.as_str()?)?,
-                None => Vec::new(),
-            };
-            if alg == "ECDH-ES" {
-                if !p.encrypted_key.is_empty() {
-                    return None;
-                }
-                concat_kdf(&z, enc, &apu, &apv, cek_len(enc)?)
-            } else {
-                let kek_len = match alg {
-                    "ECDH-ES+A128KW" => 16,
-                    "ECDH-ES+A192KW" => 24,
-                    _ => 32,
-                };
-                aes_kw_unwrap(&concat_kdf(&z, alg, &apu, &apv, kek_len), &p.encrypted_key)?
+            let kek = kmac256(&ss, &mlkem_kdf_input(alg, kek_len), kek_len, b"");
+            aes_kw_unwrap(&kek, &p.encrypted_key)?
+        } else {
+            if !p.encrypted_key.is_empty() {
+                return None;
             }
-        }
-        _ => {
-            let (level, kw) = mlkem_level(alg)?;
-            let ct = p.header.get("ek").and_then(Value::as_str).and_then(b64u)?;
-            let ss = mlkem_decaps(level, &mlkem_seed(jwk)?, &ct)?;
-            if kw {
-                let kek_len = match level {
-                    512 => 16,
-                    768 => 24,
-                    _ => 32,
-                };
-                let kek = kmac256(&ss, &mlkem_kdf_input(alg, kek_len), kek_len, b"");
-                aes_kw_unwrap(&kek, &p.encrypted_key)?
-            } else {
-                if !p.encrypted_key.is_empty() {
-                    return None;
-                }
-                let len = cek_len(enc)?;
-                kmac256(&ss, &mlkem_kdf_input(enc, len), len, b"")
-            }
+            let len = cek_len(enc)?;
+            kmac256(&ss, &mlkem_kdf_input(enc, len), len, b"")
         }
     };
-    decrypt_content(enc, &cek, &p.iv, &p.ciphertext, &p.tag, aad)
+    if cek.len() != cek_len(enc)? {
+        return None;
+    }
+    joseprovider::decrypt_compact_with_cek(token, alg, cek)
 }
 
 // ---------------------------------------------------------------------------

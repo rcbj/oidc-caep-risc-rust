@@ -196,10 +196,9 @@ pub fn verify_compact_jws(token: &str, keys: &[JsonMap]) -> Result<(JsonMap, Jso
         let suffix = if kid.is_empty() { String::new() } else { format!(" with kid {kid}") };
         return Err(OidcError::new("signature", format!("the transmitter publishes no {kty} signing key{suffix}")));
     }
-    let signature = b64url_decode(parts[2], "signature").map_err(|err| OidcError::new("signature", format!("the SET's signature is not base64url: {err}")))?;
-    let data = format!("{}.{}", parts[0], parts[1]);
+    b64url_decode(parts[2], "signature").map_err(|err| OidcError::new("signature", format!("the SET's signature is not base64url: {err}")))?;
     for jwk in matched {
-        if verify_signature(jwk, &alg, data.as_bytes(), &signature) {
+        if verify_signature(jwk, &alg, token) {
             return Ok((header, payload));
         }
     }

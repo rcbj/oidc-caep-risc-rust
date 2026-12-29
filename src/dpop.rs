@@ -103,10 +103,9 @@ impl Dpop {
         if let Some(token) = access_token {
             claims["ath"] = Value::String(b64url_encode(&Sha256::digest(token.as_bytes())));
         }
-        let encode = |value: &Value| b64url_encode(&serde_json::to_vec(value).unwrap_or_default());
-        let signing = format!("{}.{}", encode(&header), encode(&claims));
-        let signature = self.key.sign(self.alg, signing.as_bytes()).map_err(|err| OidcError::new("protocol", format!("the DPoP proof could not be signed: {err}")))?;
-        Ok(format!("{signing}.{}", b64url_encode(&signature)))
+        // josekit serializes the proof (joseprovider.rs), and signs it unless
+        // the algorithm is one of this crate's own (cryptotable.rs).
+        crate::joseprovider::sign_compact(&self.key, self.alg, &header, &claims).map_err(|err| OidcError::new("protocol", format!("the DPoP proof could not be signed: {err}")))
     }
 
     /// Remembers the latest nonce a server gave, per origin.
