@@ -5,6 +5,7 @@
 mod async_api;
 mod b64;
 mod config;
+mod cryptotable;
 mod discovery;
 mod dpop;
 mod error;
@@ -12,6 +13,7 @@ mod hpke_kems;
 mod http;
 mod idtoken;
 mod jwe;
+mod joseprovider;
 mod keys;
 #[cfg(feature = "pep")]
 pub mod pep;
@@ -48,6 +50,10 @@ mod demo_pep_test;
 mod pep_test;
 #[cfg(test)]
 mod concurrency_test;
+#[cfg(test)]
+mod provider_concurrency_test;
+#[cfg(test)]
+mod strict_base64_test;
 #[cfg(test)]
 mod outbound_test;
 #[cfg(test)]

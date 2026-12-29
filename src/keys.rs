@@ -1,15 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Iya CyberSecurity Solutions, LLC
 // SPDX-License-Identifier: MIT
 
-use hmac::{Hmac, KeyInit, Mac};
-use sha2::{Sha256, Sha384, Sha512};
-
 use crate::error::OidcError;
 use crate::value::JsonMap;
-
-type HmacSha256 = Hmac<Sha256>;
-type HmacSha384 = Hmac<Sha384>;
-type HmacSha512 = Hmac<Sha512>;
 
 /// A client signing key (`private_key_jwt`, DPoP): any type `sigsign` signs with.
 pub type PrivateKey = crate::sigsign::SigningKey;
@@ -24,16 +17,6 @@ pub const SYMMETRIC: &[&str] = &["HS256", "HS384", "HS512"];
 
 /// The algorithms a Security Event Token may be signed with.
 pub const SUPPORTED_JWS: &[&str] = ASYMMETRIC;
-
-fn hash_name(alg: &str) -> &'static str {
-    if alg.contains("384") {
-        "sha384"
-    } else if alg.contains("512") {
-        "sha512"
-    } else {
-        "sha256"
-    }
-}
 
 /// The JWK `kty` an algorithm's key has.
 pub fn kty_for(alg: &str) -> Option<&'static str> {
@@ -56,22 +39,32 @@ pub fn load_private_key(text: &str, alg: &str) -> Result<(PrivateKey, Option<Str
     Ok((key, kid))
 }
 
-pub fn sign_jws(key: &PrivateKey, alg: &str, input: &[u8]) -> Result<Vec<u8>, OidcError> {
-    key.sign(alg, input).map_err(|err| OidcError::new("protocol", format!("the client assertion could not be signed: {err}")))
+/// A compact JWS of `claims` under `header`, by the algorithm table's
+/// provider (`joseprovider.rs`): josekit serializes it, and signs it unless
+/// the algorithm is one of this crate's own (`sigsign.rs`).
+pub fn sign_jws(key: &PrivateKey, alg: &str, header: &serde_json::Value, claims: &serde_json::Value) -> Result<String, OidcError> {
+    crate::joseprovider::sign_compact(key, alg, header, claims).map_err(|err| OidcError::new("protocol", format!("the client assertion could not be signed: {err}")))
 }
 
-/// Verifies a JWS signature with one public JWK. The key's type, curve and (for AKP
-/// keys) `alg` must be the algorithm's: an RSA key never verifies an ES256 signature,
-/// and an Ed448 key verifies only EdDSA.
-pub fn verify_signature(jwk: &JsonMap, alg: &str, input: &[u8], signature: &[u8]) -> bool {
-    crate::sigalg::verify_jwk(jwk, alg, input, signature)
-}
-
-pub fn verify_hmac(secret: &[u8], alg: &str, input: &[u8], signature: &[u8]) -> bool {
-    let check = |mac: Vec<u8>| mac.len() == signature.len() && mac.iter().zip(signature).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0;
-    match hash_name(alg) {
-        "sha384" => HmacSha384::new_from_slice(secret).map(|mut mac| { mac.update(input); check(mac.finalize().into_bytes().to_vec()) }).unwrap_or(false),
-        "sha512" => HmacSha512::new_from_slice(secret).map(|mut mac| { mac.update(input); check(mac.finalize().into_bytes().to_vec()) }).unwrap_or(false),
-        _ => HmacSha256::new_from_slice(secret).map(|mut mac| { mac.update(input); check(mac.finalize().into_bytes().to_vec()) }).unwrap_or(false),
+/// Verifies a compact JWS with one public JWK, by the algorithm table's
+/// provider. The key's type, curve and (for AKP keys) `alg` must be the
+/// algorithm's: an RSA key never verifies an ES256 signature, and an Ed448
+/// key verifies only EdDSA. RSA under 2048 bits never verifies.
+pub fn verify_signature(jwk: &JsonMap, alg: &str, token: &str) -> bool {
+    if kty_for(alg) == Some("RSA") && rsa_bytes(jwk) * 8 < crate::sigalg::RSA_MIN_BITS {
+        return false;
     }
+    crate::joseprovider::verify_compact(token, jwk, alg)
+}
+
+/// The size of an RSA JWK's modulus in whole octets, as `RsaPublicKey::size`.
+fn rsa_bytes(jwk: &JsonMap) -> usize {
+    let n = jwk.get("n").and_then(|v| v.as_str()).and_then(|v| crate::b64url_decode(v, "n").ok()).unwrap_or_default();
+    n.iter().skip_while(|b| **b == 0).count()
+}
+
+/// Verifies an HMAC-signed compact JWS (HS256/384/512) with the secret's
+/// octets, by josekit. The caller refuses a secret shorter than the hash.
+pub fn verify_hmac(secret: &[u8], alg: &str, token: &str) -> bool {
+    crate::joseprovider::verify_compact_hmac(token, secret, alg)
 }

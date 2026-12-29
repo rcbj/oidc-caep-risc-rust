@@ -10,7 +10,6 @@ use base64::Engine;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::b64::b64url_encode;
 use crate::config::{apply_defaults, check_redirect, read_config_file};
 use crate::discovery::{discover_provider, id_token_algorithms, scheme_of};
 use crate::dpop::{resource_wants_nonce, Dpop, DPOP_ALG};
@@ -114,11 +113,10 @@ pub(crate) fn apply_client_auth(config: &JsonMap, key: Option<&ClientKey>, body:
                 header["kid"] = Value::String(kid.clone());
             }
             let claims = serde_json::json!({"iss": client_id, "sub": client_id, "aud": audience, "jti": uuid4(), "iat": now, "exp": now + 60});
-            let signing = format!("{}.{}", b64url_encode(&serde_json::to_vec(&header).unwrap_or_default()), b64url_encode(&serde_json::to_vec(&claims).unwrap_or_default()));
-            let sig = sign_jws(key, &alg, signing.as_bytes())?;
+            let assertion = sign_jws(key, &alg, &header, &claims)?;
             body.insert("client_id".into(), client_id);
             body.insert("client_assertion_type".into(), "urn:ietf:params:oauth:client-assertion-type:jwt-bearer".into());
-            body.insert("client_assertion".into(), format!("{signing}.{}", b64url_encode(&sig)));
+            body.insert("client_assertion".into(), assertion);
             Ok(())
         }
     }
