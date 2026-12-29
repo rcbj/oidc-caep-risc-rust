@@ -361,6 +361,11 @@ impl MemoryBackend {
         self.lock().entries.keys().cloned().collect()
     }
 
+    /// Every slot held, oldest-written first.
+    pub fn slots_in_order(&self) -> Vec<String> {
+        self.lock().order.values().cloned().collect()
+    }
+
     /// The stored text of a slot, for a test that looks at what is stored.
     pub fn raw(&self, slot: &str) -> Option<String> {
         self.lock().entries.get(slot).map(|e| e.value.clone())
@@ -487,6 +492,42 @@ pub fn sha256_slot(namespace: &str, kind: &str, id: &str) -> String {
     format!("{kind}.{}", URL_SAFE_NO_PAD.encode(hash.finalize()))
 }
 
+/// The HMAC-SHA-256 slot of an identifier: `kind.` and base64url of the HMAC,
+/// under `key`, of the format, the namespace, the kind and the id, each
+/// length-prefixed.
+pub fn hmac_slot(key: &CacheKey, namespace: &str, kind: &str, id: &str) -> String {
+    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(&key[..]).expect("HMAC takes any key length");
+    for part in [CACHE_FORMAT, namespace, kind, id] {
+        mac.update(&(part.len() as u32).to_be_bytes());
+        mac.update(part.as_bytes());
+    }
+    format!("{kind}.{}", URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()))
+}
+
+/// Slots alone, for a structure that keeps values of its own and only needs
+/// its keys hashed (a replay cache): HMACs under a key generated for it and
+/// held only in memory.
+pub struct SlotHasher {
+    namespace: String,
+    key: CacheKey,
+}
+
+impl SlotHasher {
+    pub fn new(namespace: &str) -> Self {
+        Self { namespace: namespace.to_string(), key: random::<32>() }
+    }
+
+    pub fn slot(&self, kind: &str, id: &str) -> String {
+        hmac_slot(&self.key, &self.namespace, kind, id)
+    }
+}
+
+impl fmt::Debug for SlotHasher {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SlotHasher").field("namespace", &self.namespace).field("key", &REDACTED).finish()
+    }
+}
+
 /// Prints `message` once per `flag` on standard error (a fixed text, never a secret).
 pub fn warn_once(flag: &AtomicBool, message: &str) {
     if !flag.swap(true, Ordering::SeqCst) {
@@ -540,13 +581,7 @@ impl SealedCache {
     /// The slot of an identifier of a kind (`session`, `sub`, `sid`, ...):
     /// `kind.` and base64url of HMAC-SHA-256 under the index key.
     pub fn slot(&self, kind: &str, id: &str) -> String {
-        let index = self.keys.index_key();
-        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(&index[..]).expect("HMAC takes any key length");
-        for part in [CACHE_FORMAT, self.namespace.as_str(), kind, id] {
-            mac.update(&(part.len() as u32).to_be_bytes());
-            mac.update(part.as_bytes());
-        }
-        format!("{kind}.{}", URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()))
+        hmac_slot(&self.keys.index_key(), &self.namespace, kind, id)
     }
 
     fn seal(&self, slot: &str, created_at_ms: u64, last_used_at_ms: u64, body: &[u8]) -> String {
@@ -719,6 +754,128 @@ impl SealedCache {
     }
 }
 
+/// A sealed, bounded, in-process index of records (JSON) by id, with facets
+/// (`person`, `email`, `idp_session`, ...) to find them by. Ids and facet
+/// values are only ever slots (HMACs under a key generated for the index and
+/// held in memory); records and facet member lists are sealed. Past
+/// `max_entries` the oldest-written record goes. A Shared Signals receiver's
+/// session index is one.
+pub struct SealedIndex {
+    records: Arc<MemoryBackend>,
+    sealed: SealedCache,
+    facets: SealedCache,
+}
+
+impl fmt::Debug for SealedIndex {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SealedIndex").field("entries", &self.records.len()).finish()
+    }
+}
+
+impl SealedIndex {
+    pub fn new(namespace: &str, max_entries: usize) -> Self {
+        let keys: Arc<dyn CacheKeyProvider> = Arc::new(MemoryKeyProvider::new());
+        let records = Arc::new(MemoryBackend::new(max_entries, 0));
+        let facet_store = Arc::new(MemoryBackend::new(max_entries.max(1).saturating_mul(4), 0));
+        let off = Lifetimes { idle_sec: 0, absolute_sec: 0 };
+        Self {
+            records: records.clone(),
+            sealed: SealedCache::new(namespace, records, keys.clone(), off),
+            facets: SealedCache::new(namespace, facet_store, keys, off),
+        }
+    }
+
+    fn facet_slot(&self, kind: &str, value: &str) -> String {
+        self.facets.slot(&format!("facet-{kind}"), value)
+    }
+
+    fn open(&self, slot: &str) -> Option<(u64, Value)> {
+        let opened = self.sealed.peek(slot)?;
+        let value: Value = serde_json::from_slice(&opened.body).ok()?;
+        Some((opened.version, value))
+    }
+
+    fn facets_of(entry: &Value) -> Vec<(String, String)> {
+        entry.get("f").and_then(Value::as_array).map(|list| {
+            list.iter().filter_map(|pair| Some((pair.get(0)?.as_str()?.to_string(), pair.get(1)?.as_str()?.to_string()))).collect()
+        }).unwrap_or_default()
+    }
+
+    /// Adds or replaces the record under `id`, findable by each non-empty facet.
+    pub fn put(&self, id: &str, record: &Value, facets: &[(&str, &str)]) {
+        let slot = self.sealed.slot("record", id);
+        let wanted: Vec<(String, String)> = facets.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        if let Some((_, old)) = self.open(&slot) {
+            for (kind, value) in Self::facets_of(&old) {
+                if !wanted.contains(&(kind.clone(), value.clone())) {
+                    self.facets.index_remove(&self.facet_slot(&kind, &value), &slot);
+                }
+            }
+        }
+        let body = Zeroizing::new(serde_json::to_vec(&json!({"r": record, "f": wanted})).unwrap_or_default());
+        self.sealed.write(&slot, &body, None);
+        for (kind, value) in &wanted {
+            self.facets.index_add(&self.facet_slot(kind, value), &slot);
+        }
+    }
+
+    /// The record under `id`.
+    pub fn get(&self, id: &str) -> Option<Value> {
+        self.open(&self.sealed.slot("record", id)).and_then(|(_, entry)| entry.get("r").cloned())
+    }
+
+    pub fn contains(&self, id: &str) -> bool {
+        self.get(id).is_some()
+    }
+
+    /// Removes the record under `id` and answers it; of concurrent takers
+    /// exactly one gets it.
+    pub fn take(&self, id: &str) -> Option<Value> {
+        let slot = self.sealed.slot("record", id);
+        loop {
+            let (version, entry) = self.open(&slot)?;
+            if self.sealed.replace(&slot, Some(version), None, None) {
+                for (kind, value) in Self::facets_of(&entry) {
+                    self.facets.index_remove(&self.facet_slot(&kind, &value), &slot);
+                }
+                return entry.get("r").cloned();
+            }
+        }
+    }
+
+    pub fn remove(&self, id: &str) {
+        let _ = self.take(id);
+    }
+
+    /// Every record findable by the facet, in no particular order.
+    pub fn find(&self, kind: &str, value: &str) -> Vec<Value> {
+        if value.is_empty() {
+            return Vec::new();
+        }
+        let facet = self.facet_slot(kind, value);
+        self.facets.index_members(&facet, &self.sealed).iter().filter_map(|slot| self.open(slot)).filter_map(|(_, entry)| entry.get("r").cloned()).collect()
+    }
+
+    /// Every record, oldest-written first.
+    pub fn all(&self) -> Vec<Value> {
+        self.records.slots_in_order().iter().filter_map(|slot| self.open(slot)).filter_map(|(_, entry)| entry.get("r").cloned()).collect()
+    }
+
+    /// How many records are held.
+    pub fn len(&self) -> usize {
+        self.records.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Every stored text, for a test that looks at what is held.
+    pub fn raw(&self) -> Vec<String> {
+        self.records.slots().iter().filter_map(|slot| self.records.raw(slot)).collect()
+    }
+}
+
 /// Opt-in process hardening. A library never calls these itself: they change
 /// the host process, so only the application may decide to.
 pub mod hardening {
@@ -872,7 +1029,7 @@ mod tests {
         assert!(c.read(&slot).is_none(), "idle too long");
         assert!(backend.raw(&slot).is_none(), "and deleted");
         c.write(&slot, b"b", None);
-        for _ in 0..10 {
+        for _ in 0..11 {
             now.fetch_add(90_000, Ordering::SeqCst);
             assert!(c.read(&slot).is_some());
         }
@@ -950,6 +1107,56 @@ mod tests {
         let gone = c.slot("session", "0-0");
         c.remove(&gone);
         assert_eq!(c.index_members(&index, &c).len(), 199, "a member whose entry is gone is pruned");
+    }
+
+    #[test]
+    fn a_sealed_index_finds_by_facet_and_holds_nothing_in_the_clear() {
+        let index = SealedIndex::new("t", 3);
+        index.put("local-1", &json!({"id": "local-1", "person": "alice"}), &[("person", "alice"), ("email", "a@example.com")]);
+        index.put("local-2", &json!({"id": "local-2", "person": "alice"}), &[("person", "alice")]);
+        index.put("local-3", &json!({"id": "local-3", "person": "bob"}), &[("person", "bob")]);
+        assert_eq!(index.find("person", "alice").len(), 2);
+        assert_eq!(index.find("email", "a@example.com").len(), 1);
+        for raw in index.raw() {
+            assert!(!raw.contains("alice") && !raw.contains("local-"));
+        }
+        // A replaced record leaves its old facets.
+        index.put("local-1", &json!({"id": "local-1", "person": "carol"}), &[("person", "carol")]);
+        assert_eq!(index.find("person", "alice").len(), 1);
+        assert_eq!(index.find("person", "carol").len(), 1);
+        assert_eq!(index.take("local-2").unwrap()["id"], "local-2");
+        assert!(index.take("local-2").is_none());
+        assert!(index.find("person", "alice").is_empty());
+        index.put("local-4", &json!({"id": "local-4"}), &[]);
+        index.put("local-5", &json!({"id": "local-5"}), &[]);
+        assert_eq!(index.len(), 3, "bounded, oldest first");
+        assert!(index.get("local-3").is_none());
+        let ids: Vec<String> = index.all().iter().map(|r| r["id"].as_str().unwrap().to_string()).collect();
+        assert_eq!(ids, vec!["local-1", "local-4", "local-5"]);
+    }
+
+    #[test]
+    fn concurrency_a_sealed_index_gives_a_record_to_one_taker() {
+        let index = Arc::new(SealedIndex::new("t", 10_000));
+        for round in 0..50 {
+            let id = format!("r{round}");
+            index.put(&id, &json!({"id": id}), &[("person", "p")]);
+            let barrier = Arc::new(Barrier::new(6));
+            let got: usize = (0..6)
+                .map(|_| {
+                    let (index, barrier, id) = (index.clone(), barrier.clone(), id.clone());
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        index.take(&id).is_some() as usize
+                    })
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .sum();
+            assert_eq!(got, 1);
+        }
+        assert!(index.find("person", "p").is_empty());
     }
 
     #[test]
