@@ -29,7 +29,7 @@ fn keys_of(vector: &Value) -> Vec<Map<String, Value>> {
 
 #[test]
 fn standard_and_iya_algorithms_sign_verify_and_decrypt_in_parallel() {
-    let jws: Vec<Value> = ["ES256", "RS256", "EdDSA", "ML-DSA-44", "ML-DSA-65-ES256"].iter().map(|alg| load(&format!("sig_interop/jws/{alg}.json"))).collect();
+    let jws: Vec<Value> = ["ES256", "RS256", "EdDSA-ed25519", "ML-DSA-44", "ML-DSA-65-ES256-draft07"].iter().map(|alg| load(&format!("sig_interop/jws/{alg}.json"))).collect();
     let jwe_files = ["ECDH-ES+A128KW__A256GCM", "RSA-OAEP-256__A256GCM", "ML-KEM-768__A256GCM", "HPKE-0-KE__A256GCM", "HPKE-0"];
     let jwe: Vec<Value> = jwe_files.iter().map(|f| load(&format!("outbound/jwe/{f}.json"))).collect();
     let signers: Vec<(&str, SigningKey)> = ["ES256", "PS256", "ML-DSA-44"].iter().map(|alg| (*alg, SigningKey::generate(alg).unwrap())).collect();
