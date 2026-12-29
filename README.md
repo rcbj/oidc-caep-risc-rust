@@ -43,6 +43,8 @@ The same camelCase keys work in a configuration file (`from_file`, `resolve_conf
 | `maxIdTokenAgeSec` | `600` | The oldest `iat` accepted. |
 | `sessionMaxEntries` | `10000` | The most sign-ins the default session store (`MemorySessionStore`) keeps. Past it, a new session drops the oldest-written one. A whole number, 1 or more. |
 | `sessionTtlSec` | `86400` | How long the default store keeps a sign-in after it was last written (sign-in or refresh). `0`: until removed or evicted. An expired entry is never answered. |
+| `sessionIdleTimeoutSec` | `86400` | The default store's idle timeout: a sign-in not used for this long is no session. `0`: off. See [Token cache security](docs/token-cache.md). |
+| `sessionAbsoluteLifetimeSec` | `2592000` | The default store's absolute lifetime: 30 days after the sign-in, however recently used. `0`: off. |
 | `redirectUri`, `postLogoutRedirectUri` | | https, or http on `localhost`, `127.0.0.1` or `[::1]`. `allowInsecure` does not relax this (it lets a development provider's own endpoints use http). A per-request `AuthorizeOptions::redirect_uri` is held to the same rule. |
 
 ## Signature and encryption algorithms
@@ -56,6 +58,8 @@ With DPoP in use, the relying party sends `dpop_jkt` on the authorization reques
 ## Session cache
 
 `complete_session(query, txn, session_id)` keeps the sign-in under a session identifier the application chooses (empty makes one, returned as `Login::session_id`). `session_access_token(session_id)` returns the cached access token while it has more than 30 seconds left, and otherwise refreshes it (with a DPoP proof when DPoP is in use) and updates the cache; a failed refresh removes the entry and returns the refusal. `refresh_session(session_id)` refreshes now whatever is left. `update_session` replaces a cached sign-in only while it is still cached. `remove_session` clears an entry (sign-out), and a refresh in flight for it then writes nothing back (see *Thread safety*). A `SignalsReceiver` built with `relying_party` removes the sessions a CAEP `session-revoked` (or any ending event) ends. The default store is `MemorySessionStore`, bounded by `sessionMaxEntries` and `sessionTtlSec` (`MemorySessionStore::new(max, ttl_sec)` builds one directly; `stats()` reports entries, bounds, and how many expired or were evicted; `purge_expired()` drops expired entries now, which a write also does when it needs room). An application that must never lose a live session to eviction keeps its own sessions below the bound and removes each one it ends. `set_session_store` takes any `SessionStore`, such as one shared by several processes.
+
+Every entry of the default store is encrypted (AES-256-GCM, under a random key held only in this process's memory), its slot is an HMAC of the session id, and each read checks the idle timeout and the absolute lifetime. For a store several processes share, `EncryptedSessionStore` puts the same protection over your storage (`CacheBackend`) with a key you supply (`StaticKeyProvider`, or your own `CacheKeyProvider` over a KMS); that is opt-in, and an application store without a key keeps working, unencrypted, under SHA-256 slots, with one warning. A `SignalsReceiver` with `relying_party` removes the affected sessions through the store on CAEP and RISC events. Every option and default is in [Token cache security](docs/token-cache.md).
 
 ## Thread safety
 

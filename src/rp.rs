@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Iya CyberSecurity Solutions, LLC
 // SPDX-License-Identifier: MIT
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -20,6 +22,8 @@ use crate::http::{send, Answer};
 use crate::value::{string_list, JsonMap};
 use crate::idtoken::{validate_id_token, TokenChecks};
 use crate::keys::{load_private_key, sign_jws, PrivateKey};
+use crate::token_cache::{redact, sha256_slot, warn_once, CacheBackend, CacheKeyProvider, Lifetimes, MemoryBackend, MemoryKeyProvider, SealedCache};
+use zeroize::Zeroizing;
 
 /// The `private_key_jwt` key, the algorithm it signs with and its `kid` (sent when known).
 #[derive(Clone)]
@@ -135,7 +139,7 @@ fn with_query(base: &str, params: &HashMap<String, String>, order: &[String]) ->
 }
 
 /// The sign-in kept until the browser returns.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Transaction {
     pub state: String,
     pub nonce: String,
@@ -148,8 +152,23 @@ pub struct Transaction {
     pub acr_values: String,
 }
 
+/// The nonce and the code verifier are redacted.
+impl fmt::Debug for Transaction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Transaction")
+            .field("state", &self.state)
+            .field("nonce", &redact(&self.nonce))
+            .field("code_verifier", &redact(&self.code_verifier))
+            .field("redirect_uri", &self.redirect_uri)
+            .field("max_age", &self.max_age)
+            .field("expected_sub", &self.expected_sub)
+            .field("acr_values", &self.acr_values)
+            .finish()
+    }
+}
+
 /// A completed sign-in. Tokens stay in this process.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Login {
     pub subject: String,
     pub issuer: String,
@@ -168,19 +187,107 @@ pub struct Login {
     pub session_id: String,
 }
 
+/// The access, ID and refresh tokens and the session id are redacted.
+impl fmt::Debug for Login {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Login")
+            .field("subject", &self.subject)
+            .field("issuer", &self.issuer)
+            .field("claims", &self.claims.keys().collect::<Vec<_>>())
+            .field("access_token", &redact(&self.access_token))
+            .field("id_token", &redact(&self.id_token))
+            .field("token_type", &self.token_type)
+            .field("sid", &self.sid)
+            .field("refresh_token", &redact(&self.refresh_token))
+            .field("expires_at", &self.expires_at)
+            .field("scope", &self.scope)
+            .field("session_id", &redact(&self.session_id))
+            .finish()
+    }
+}
+
 impl Login {
     /// The access token and its type, as a resource request needs them.
     pub fn access(&self) -> Access {
         Access { access_token: self.access_token.clone(), token_type: self.token_type.clone(), expires_at: self.expires_at, scope: self.scope.clone() }
     }
+
+    /// The bytes a sealed store keeps (wiped when dropped).
+    fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
+        let value = serde_json::json!({
+            "subject": self.subject, "issuer": self.issuer, "claims": self.claims,
+            "access_token": self.access_token, "id_token": self.id_token, "token_type": self.token_type,
+            "email": self.email, "name": self.name, "preferred_username": self.preferred_username,
+            "sid": self.sid, "refresh_token": self.refresh_token, "expires_at": self.expires_at,
+            "scope": self.scope, "session_id": self.session_id,
+        });
+        Zeroizing::new(serde_json::to_vec(&value).unwrap_or_default())
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Option<Login> {
+        let value: Value = serde_json::from_slice(bytes).ok()?;
+        let map = value.as_object()?;
+        let s = |name: &str| map.get(name).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        Some(Login {
+            subject: s("subject"),
+            issuer: s("issuer"),
+            claims: map.get("claims").and_then(|v| v.as_object()).cloned().unwrap_or_default(),
+            access_token: s("access_token"),
+            id_token: s("id_token"),
+            token_type: s("token_type"),
+            email: s("email"),
+            name: s("name"),
+            preferred_username: s("preferred_username"),
+            sid: s("sid"),
+            refresh_token: s("refresh_token"),
+            expires_at: map.get("expires_at").and_then(|v| v.as_f64()),
+            scope: s("scope"),
+            session_id: s("session_id"),
+        })
+    }
 }
 
 /// Where completed sign-ins are kept, by a session identifier the application chooses.
-/// The default is `MemorySessionStore`; a store shared by several processes implements this.
+/// The default is `MemorySessionStore`; `EncryptedSessionStore` puts the same
+/// protection over a store several processes share (`CacheBackend`).
+///
+/// A store of the application's own that implements only `get`, `set` and
+/// `remove` keeps working as before, with two differences: it is handed the
+/// SHA-256 slot of the session id (`token_cache::sha256_slot`), never the id,
+/// and the relying party says once on standard error that its entries are not
+/// encrypted. The other methods have defaults: `protects_keys` (the store
+/// hashes and seals itself, so it is handed the raw id), `get_versioned` and
+/// `compare_and_set` (a refresh writes back only over the entry it read;
+/// without them, get, check, set), and the subject and `sid` indexes that
+/// Shared Signals revocation reaches every process through.
 pub trait SessionStore: Send + Sync {
     fn get(&self, session_id: &str) -> Option<Login>;
     fn set(&self, session_id: &str, login: Login);
     fn remove(&self, session_id: &str);
+
+    /// True when the store hashes the session id and seals the entry itself.
+    fn protects_keys(&self) -> bool {
+        false
+    }
+
+    /// The entry and a version that changes on every write.
+    fn get_versioned(&self, session_id: &str) -> Option<(u64, Login)> {
+        self.get(session_id).map(|login| (0, login))
+    }
+
+    /// Writes `next` (or with `None` removes) only while the version is still
+    /// `expected`. `None`: the store cannot, and the caller gets, checks, sets.
+    fn compare_and_set(&self, _session_id: &str, _expected: u64, _next: Option<Login>) -> Option<bool> {
+        None
+    }
+
+    /// Records the session under an index (`sub` or `sid`, and its value).
+    fn index_session(&self, _kind: &str, _value: &str, _session_id: &str) {}
+
+    /// Removes every session recorded under an index; answers how many.
+    fn remove_indexed(&self, _kind: &str, _value: &str) -> usize {
+        0
+    }
 }
 
 /// The most sign-ins `MemorySessionStore::default()` keeps (`sessionMaxEntries`).
@@ -202,35 +309,134 @@ pub struct SessionStoreStats {
     pub evicted: u64,
 }
 
-struct MemoryEntry {
-    login: Login,
-    written: Instant,
-    seq: u64,
+/// The namespace of this crate's sealed entries (part of every entry's
+/// additional authenticated data and of every slot's hash).
+pub const SESSION_NAMESPACE: &str = "oidc-caep-risc/session";
+
+/// Sign-ins sealed under a `CacheKeyProvider` in a `CacheBackend`: every
+/// entry AES-256-GCM, every slot an HMAC of the session id, the idle timeout
+/// and the absolute lifetime checked at each read, writes back by
+/// compare-and-set, and the subject and `sid` indexes in the same backend
+/// (or a second one, `with_index_backend`). Two processes that build one
+/// over the same backend with the same keys share every session.
+pub struct EncryptedSessionStore {
+    sessions: SealedCache,
+    index: SealedCache,
 }
 
-#[derive(Default)]
-struct MemoryInner {
-    entries: HashMap<String, MemoryEntry>,
-    /// Write order: sequence number to session id. The smallest is the oldest.
-    order: BTreeMap<u64, String>,
-    next: u64,
-    expired: u64,
-    evicted: u64,
+impl fmt::Debug for EncryptedSessionStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EncryptedSessionStore").field("sessions", &self.sessions).finish()
+    }
 }
 
-/// The default session store: this process's memory, BOUNDED.
+impl EncryptedSessionStore {
+    pub fn new(backend: Arc<dyn CacheBackend>, keys: Arc<dyn CacheKeyProvider>, lifetimes: Lifetimes) -> Self {
+        Self::with_index_backend(backend.clone(), backend, keys, lifetimes)
+    }
+
+    /// The same with the indexes in a backend of their own (so they never
+    /// take a bounded store's room from a session).
+    pub fn with_index_backend(backend: Arc<dyn CacheBackend>, index_backend: Arc<dyn CacheBackend>, keys: Arc<dyn CacheKeyProvider>, lifetimes: Lifetimes) -> Self {
+        Self { sessions: SealedCache::new(SESSION_NAMESPACE, backend, keys.clone(), lifetimes), index: SealedCache::new(SESSION_NAMESPACE, index_backend, keys, lifetimes) }
+    }
+
+    /// Replaces the clock (milliseconds since the epoch), for tests of the lifetimes.
+    pub fn with_clock(self, clock: Arc<dyn Fn() -> u64 + Send + Sync>) -> Self {
+        Self { sessions: self.sessions.with_clock(clock.clone()), index: self.index.with_clock(clock) }
+    }
+
+    /// The slot a session id is kept under.
+    pub fn slot(&self, session_id: &str) -> String {
+        self.sessions.slot("session", session_id)
+    }
+}
+
+impl SessionStore for EncryptedSessionStore {
+    fn get(&self, session_id: &str) -> Option<Login> {
+        self.get_versioned(session_id).map(|(_, login)| login)
+    }
+
+    fn set(&self, session_id: &str, login: Login) {
+        let slot = self.slot(session_id);
+        // A write over a live entry keeps its creation time (the absolute
+        // lifetime runs from the sign-in, not from the last refresh).
+        let created = self.sessions.read(&slot).map(|opened| opened.created_at_ms);
+        self.sessions.write(&slot, &login.to_bytes(), created);
+    }
+
+    fn remove(&self, session_id: &str) {
+        self.sessions.remove(&self.slot(session_id));
+    }
+
+    fn protects_keys(&self) -> bool {
+        true
+    }
+
+    fn get_versioned(&self, session_id: &str) -> Option<(u64, Login)> {
+        let slot = self.slot(session_id);
+        let opened = self.sessions.read(&slot)?;
+        match Login::from_bytes(&opened.body) {
+            Some(login) => Some((opened.version, login)),
+            None => {
+                self.sessions.replace(&slot, Some(opened.version), None, None);
+                None
+            }
+        }
+    }
+
+    fn compare_and_set(&self, session_id: &str, expected: u64, next: Option<Login>) -> Option<bool> {
+        let slot = self.slot(session_id);
+        let Some(current) = self.sessions.peek(&slot).filter(|o| o.version == expected) else {
+            return Some(false);
+        };
+        let body = next.map(|login| login.to_bytes());
+        Some(self.sessions.replace(&slot, Some(expected), body.as_ref().map(|b| &b[..]), Some(current.created_at_ms)))
+    }
+
+    fn index_session(&self, kind: &str, value: &str, session_id: &str) {
+        if value.is_empty() {
+            return;
+        }
+        self.index.index_add(&self.index.slot(kind, value), &self.slot(session_id));
+    }
+
+    fn remove_indexed(&self, kind: &str, value: &str) -> usize {
+        if value.is_empty() {
+            return 0;
+        }
+        let index = self.index.slot(kind, value);
+        let members = self.index.index_members(&index, &self.sessions);
+        for member in &members {
+            self.sessions.remove(member);
+            self.index.index_remove(&index, member);
+        }
+        members.len()
+    }
+}
+
+/// The default session store: this process's memory, BOUNDED and SEALED.
 ///
-/// An entry lives `ttl_sec` after it was last written (`complete_session`, or a
-/// refresh by `session_access_token`); an expired entry is never answered and is
-/// dropped when it is next read or when a write needs room. Past `max_entries`
-/// a write of a NEW session drops the oldest-written one, so memory is bounded
-/// whatever the application forgets to remove. An application that must never
-/// lose a live session to eviction bounds its own sessions below `max_entries`
-/// (and removes each one it ends), or implements `SessionStore` itself.
+/// Every entry is AES-256-GCM under a random key generated when the store is
+/// built and held only in memory (`MemoryKeyProvider`); slots are HMACs of the
+/// session ids. An entry lives `ttl_sec` after it was last written
+/// (`complete_session`, or a refresh), and is also ended by the idle timeout
+/// and absolute lifetime (`sessionIdleTimeoutSec`, `sessionAbsoluteLifetimeSec`);
+/// an expired entry is never answered and is dropped when it is next read or
+/// when a write needs room. Past `max_entries` a write of a NEW session drops
+/// the oldest-written one, so memory is bounded whatever the application
+/// forgets to remove. An application that must never lose a live session to
+/// eviction bounds its own sessions below `max_entries` (and removes each one
+/// it ends), or uses `EncryptedSessionStore` over a store of its own.
 pub struct MemorySessionStore {
-    max_entries: usize,
-    ttl: Duration,
-    inner: Mutex<MemoryInner>,
+    backend: Arc<MemoryBackend>,
+    sealed: EncryptedSessionStore,
+}
+
+impl fmt::Debug for MemorySessionStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MemorySessionStore").field("stats", &self.stats()).finish()
+    }
 }
 
 impl Default for MemorySessionStore {
@@ -241,43 +447,29 @@ impl Default for MemorySessionStore {
 
 impl MemorySessionStore {
     /// A store of at most `max_entries` sign-ins (at least 1), each kept
-    /// `ttl_sec` seconds after it was last written (0: until removed or evicted).
+    /// `ttl_sec` seconds after it was last written (0: until removed or evicted),
+    /// with the default idle timeout and absolute lifetime.
     pub fn new(max_entries: usize, ttl_sec: u64) -> Self {
-        Self {
-            max_entries: max_entries.max(1),
-            ttl: if ttl_sec == 0 { Duration::MAX } else { Duration::from_secs(ttl_sec) },
-            inner: Mutex::new(MemoryInner::default()),
-        }
+        Self::with_lifetimes(max_entries, ttl_sec, Lifetimes::default())
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, MemoryInner> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn expired(&self, entry: &MemoryEntry) -> bool {
-        entry.written.elapsed() >= self.ttl
+    /// The same with the idle timeout and absolute lifetime given (0 turns one off).
+    pub fn with_lifetimes(max_entries: usize, ttl_sec: u64, lifetimes: Lifetimes) -> Self {
+        let backend = Arc::new(MemoryBackend::new(max_entries, ttl_sec));
+        let index = Arc::new(MemoryBackend::new(max_entries.max(1).saturating_mul(2), 0));
+        let sealed = EncryptedSessionStore::with_index_backend(backend.clone(), index, Arc::new(MemoryKeyProvider::new()), lifetimes);
+        Self { backend, sealed }
     }
 
     /// Drops every expired entry. Writes do this when they need room; an
     /// application may also call it from a timer of its own.
     pub fn purge_expired(&self) -> usize {
-        let mut inner = self.lock();
-        self.purge_locked(&mut inner)
-    }
-
-    fn purge_locked(&self, inner: &mut MemoryInner) -> usize {
-        let stale: Vec<(u64, String)> = inner.entries.iter().filter(|(_, e)| self.expired(e)).map(|(k, e)| (e.seq, k.clone())).collect();
-        for (seq, key) in &stale {
-            inner.entries.remove(key);
-            inner.order.remove(seq);
-        }
-        inner.expired += stale.len() as u64;
-        stale.len()
+        self.backend.purge_expired()
     }
 
     /// How many sign-ins are held (expired ones not yet dropped included).
     pub fn len(&self) -> usize {
-        self.lock().entries.len()
+        self.backend.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -285,58 +477,54 @@ impl MemorySessionStore {
     }
 
     pub fn stats(&self) -> SessionStoreStats {
-        let inner = self.lock();
-        SessionStoreStats {
-            entries: inner.entries.len(),
-            max_entries: self.max_entries,
-            ttl_sec: if self.ttl == Duration::MAX { 0 } else { self.ttl.as_secs() },
-            expired: inner.expired,
-            evicted: inner.evicted,
-        }
+        let s = self.backend.stats();
+        SessionStoreStats { entries: s.entries, max_entries: s.max_entries, ttl_sec: s.ttl_sec, expired: s.expired, evicted: s.evicted }
+    }
+
+    /// What the store holds, sealed, for a test that looks at it: slot to envelope.
+    pub fn raw_entries(&self) -> Vec<(String, String)> {
+        self.backend.slots().into_iter().filter_map(|slot| self.backend.raw(&slot).map(|raw| (slot, raw))).collect()
     }
 }
 
 impl SessionStore for MemorySessionStore {
     fn get(&self, session_id: &str) -> Option<Login> {
-        let mut inner = self.lock();
-        let seq = match inner.entries.get(session_id) {
-            None => return None,
-            Some(entry) if !self.expired(entry) => return Some(entry.login.clone()),
-            Some(entry) => entry.seq,
-        };
-        inner.entries.remove(session_id);
-        inner.order.remove(&seq);
-        inner.expired += 1;
-        None
+        self.sealed.get(session_id)
     }
 
     fn set(&self, session_id: &str, login: Login) {
-        let mut inner = self.lock();
-        if let Some(old) = inner.entries.remove(session_id) {
-            inner.order.remove(&old.seq);
-        } else if inner.entries.len() >= self.max_entries {
-            self.purge_locked(&mut inner);
-            while inner.entries.len() >= self.max_entries {
-                let Some((_, oldest)) = inner.order.pop_first() else {
-                    break;
-                };
-                inner.entries.remove(&oldest);
-                inner.evicted += 1;
-            }
-        }
-        let seq = inner.next;
-        inner.next += 1;
-        inner.order.insert(seq, session_id.to_string());
-        inner.entries.insert(session_id.to_string(), MemoryEntry { login, written: Instant::now(), seq });
+        self.sealed.set(session_id, login)
     }
 
     fn remove(&self, session_id: &str) {
-        let mut inner = self.lock();
-        if let Some(old) = inner.entries.remove(session_id) {
-            inner.order.remove(&old.seq);
-        }
+        self.sealed.remove(session_id)
+    }
+
+    fn protects_keys(&self) -> bool {
+        true
+    }
+
+    fn get_versioned(&self, session_id: &str) -> Option<(u64, Login)> {
+        self.sealed.get_versioned(session_id)
+    }
+
+    fn compare_and_set(&self, session_id: &str, expected: u64, next: Option<Login>) -> Option<bool> {
+        self.sealed.compare_and_set(session_id, expected, next)
+    }
+
+    fn index_session(&self, kind: &str, value: &str, session_id: &str) {
+        self.sealed.index_session(kind, value, session_id)
+    }
+
+    fn remove_indexed(&self, kind: &str, value: &str) -> usize {
+        self.sealed.remove_indexed(kind, value)
     }
 }
+
+/// How long a refresh refused with `invalid_grant` waits for another process's
+/// rotation of the same refresh token to reach the store before the session
+/// is removed.
+pub const REFRESH_RACE_GRACE_MS: u64 = 1_000;
 
 /// A cached access token is used while it has more than this many seconds left.
 pub const SESSION_REFRESH_MARGIN_SEC: f64 = 30.0;
@@ -352,7 +540,7 @@ pub struct AuthorizeOptions {
     pub expected_sub: String,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct EndSessionOptions {
     pub id_token: String,
     pub post_logout: Option<String>,
@@ -360,12 +548,26 @@ pub struct EndSessionOptions {
     pub logout_hint: String,
 }
 
-#[derive(Clone, Debug, Default)]
+/// The ID token hint is redacted.
+impl fmt::Debug for EndSessionOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EndSessionOptions").field("id_token", &redact(&self.id_token)).field("post_logout", &self.post_logout).field("state", &self.state).field("logout_hint", &self.logout_hint).finish()
+    }
+}
+
+#[derive(Clone, Default)]
 pub struct Access {
     pub access_token: String,
     pub token_type: String,
     pub expires_at: Option<f64>,
     pub scope: String,
+}
+
+/// The access token is redacted.
+impl fmt::Debug for Access {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Access").field("access_token", &redact(&self.access_token)).field("token_type", &self.token_type).field("expires_at", &self.expires_at).field("scope", &self.scope).finish()
+    }
 }
 
 /// A session's refresh lock and its generation (see `RelyingParty::session_slots`).
@@ -413,6 +615,8 @@ pub struct RelyingParty {
     /// under the id) bumps, so a refresh that finishes after the session
     /// ended writes nothing back. Removed once nobody holds it.
     session_slots: Mutex<HashMap<String, Arc<SessionSlot>>>,
+    /// Set once the application's store has been warned about (it is not encrypted).
+    plain_store_warned: AtomicBool,
     #[cfg(feature = "pep")]
     pep: Option<Arc<crate::pep::Pep>>,
 }
@@ -535,9 +739,10 @@ impl RelyingParty {
             pep.start().map_err(|e| OidcError::new("config", e.message))?;
         }
         let require_typ_at_hash = !matches!(config.get("requireIdTokenTypAndAtHash"), Some(Value::Bool(false)));
-        let sessions: Arc<dyn SessionStore> = Arc::new(MemorySessionStore::new(
+        let sessions: Arc<dyn SessionStore> = Arc::new(MemorySessionStore::with_lifetimes(
             config.get("sessionMaxEntries").and_then(|v| v.as_u64()).map_or(DEFAULT_SESSION_MAX_ENTRIES, |n| n as usize),
             config.get("sessionTtlSec").and_then(|v| v.as_u64()).unwrap_or(DEFAULT_SESSION_TTL_SEC),
+            session_lifetimes(&config),
         ));
         Ok(Self {
             config,
@@ -555,6 +760,7 @@ impl RelyingParty {
             cc_flight: Mutex::new(()),
             sessions: RwLock::new(sessions),
             session_slots: Mutex::new(HashMap::new()),
+            plain_store_warned: AtomicBool::new(false),
             #[cfg(feature = "pep")]
             pep,
         })
@@ -694,13 +900,56 @@ impl RelyingParty {
         &self.algs
     }
 
-    /// Replaces the session store (`MemorySessionStore` by default).
+    /// Replaces the session store (`MemorySessionStore` by default). A store
+    /// of the application's own that does not `protects_keys` is handed the
+    /// SHA-256 slot of each session id, and its entries are not encrypted:
+    /// this says so once on standard error. `EncryptedSessionStore` over the
+    /// same storage (a `CacheBackend`) with a `CacheKeyProvider` seals them.
     pub fn set_session_store(&self, store: Arc<dyn SessionStore>) {
+        if !store.protects_keys() {
+            warn_once(&self.plain_store_warned, "oidc-caep-risc: the session store given to set_session_store does not encrypt its entries; wrap its storage in EncryptedSessionStore with a CacheKeyProvider (see docs/token-cache.md)");
+        }
         *self.sessions.write().unwrap_or_else(|e| e.into_inner()) = store;
     }
 
     fn store(&self) -> Arc<dyn SessionStore> {
         Arc::clone(&self.sessions.read().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// The key a session id is kept under in `store`: the id itself for a
+    /// store that hashes it, its SHA-256 slot otherwise.
+    fn store_key(store: &dyn SessionStore, session_id: &str) -> String {
+        if store.protects_keys() {
+            session_id.to_string()
+        } else {
+            sha256_slot(SESSION_NAMESPACE, "session", session_id)
+        }
+    }
+
+    /// The key an application's own store (one that does not `protects_keys`)
+    /// holds a session under: `token_cache::sha256_slot` of the id.
+    pub fn session_store_key(&self, session_id: &str) -> String {
+        Self::store_key(self.store().as_ref(), session_id)
+    }
+
+    /// Removes every cached session of a person (the ID token's `sub`) in the
+    /// store, which every process sharing it sees; answers how many. A store
+    /// of the application's own without the indexes removes nothing here
+    /// (the Shared Signals receiver still removes the sessions it tracked).
+    pub fn remove_sessions_of_subject(&self, sub: &str) -> usize {
+        self.store().remove_indexed("sub", sub)
+    }
+
+    /// Removes every cached session the provider's session `sid` covers, as
+    /// `remove_sessions_of_subject` does.
+    pub fn remove_sessions_of_sid(&self, sid: &str) -> usize {
+        self.store().remove_indexed("sid", sid)
+    }
+
+    /// Removes the cached sessions of a person's provider session `sid` (and
+    /// no session of anybody else carrying the same `sid`).
+    pub fn remove_sessions_of_subject_sid(&self, sub: &str, sid: &str) -> usize {
+        self.store().remove_indexed("sub-sid", &format!("{sub}\n{sid}"))
     }
 
     pub fn authorize(&self) -> Result<Transaction, OidcError> {
@@ -1136,17 +1385,27 @@ impl RelyingParty {
     /// `complete`, and the tokens kept in the session cache under `session_id`
     /// (a new random handle when it is empty, returned as `Login::session_id`).
     /// A refresh of an earlier sign-in under the same id that is still in
-    /// flight writes nothing back over this one.
+    /// flight writes nothing back over this one. The session is also recorded
+    /// under its person (`sub`) and provider session (`sid`), so a Shared
+    /// Signals event can remove it from every process sharing the store.
     pub fn complete_session(&self, query: &HashMap<String, String>, txn: &Transaction, session_id: &str) -> Result<Login, OidcError> {
         let mut login = self.complete(query, txn)?;
         login.session_id = if session_id.is_empty() { random_token() } else { session_id.to_string() };
         self.write_session(&login.session_id, Some(login.clone()));
+        let store = self.store();
+        let key = Self::store_key(store.as_ref(), &login.session_id);
+        store.index_session("sub", &login.subject, &key);
+        store.index_session("sid", &login.sid, &key);
+        if !login.sid.is_empty() {
+            store.index_session("sub-sid", &format!("{}\n{}", login.subject, login.sid), &key);
+        }
         Ok(login)
     }
 
     /// The cached sign-in of a session, if any.
     pub fn session(&self, session_id: &str) -> Option<Login> {
-        self.store().get(session_id)
+        let store = self.store();
+        store.get(&Self::store_key(store.as_ref(), session_id))
     }
 
     /// A valid access token for a session: the cached one while it has more than 30
@@ -1155,8 +1414,11 @@ impl RelyingParty {
     ///
     /// Concurrent calls for one session refresh once; calls for different sessions
     /// never wait on each other. A session removed while its refresh is in flight
-    /// (`remove_session`: a sign-out, a CAEP `session-revoked`) stays removed: the
-    /// refreshed tokens are discarded and this answers an error.
+    /// (`remove_session`: a sign-out, a CAEP `session-revoked`, in this process or
+    /// another one sharing the store) stays removed: the refreshed tokens are
+    /// discarded and this answers an error. When the provider answers
+    /// `invalid_grant` for the refresh token sent, the store is read once more:
+    /// if another process already rotated it, its tokens are used.
     pub fn session_access_token(&self, session_id: &str) -> Result<Access, OidcError> {
         self.refresh_session_inner(session_id, false).map(|login| login.access())
     }
@@ -1171,9 +1433,10 @@ impl RelyingParty {
 
     fn refresh_session_inner(&self, session_id: &str, force: bool) -> Result<Login, OidcError> {
         let store = self.store();
+        let key = Self::store_key(store.as_ref(), session_id);
         let fresh = |login: &Login| !force && login.expires_at.map_or(true, |at| at - now_sec() > SESSION_REFRESH_MARGIN_SEC);
         let missing = || OidcError::new("protocol", "there is no cached sign-in for this session");
-        let login = store.get(session_id).ok_or_else(missing)?;
+        let (_, login) = store.get_versioned(&key).ok_or_else(missing)?;
         if fresh(&login) {
             return Ok(login);
         }
@@ -1184,24 +1447,40 @@ impl RelyingParty {
             // point is seen either as a missing entry or as a changed generation.
             let generation = *slot.generation.lock().unwrap_or_else(|e| e.into_inner());
             // Another caller may have refreshed (or removed it) while this one waited.
-            let login = store.get(session_id).ok_or_else(missing)?;
+            let (version, login) = store.get_versioned(&key).ok_or_else(missing)?;
             if fresh(&login) {
                 return Ok(login);
             }
             if login.refresh_token.is_empty() {
-                self.write_if_generation(&slot, generation, session_id, None);
+                self.write_back(store.as_ref(), &slot, generation, &key, version, &login.refresh_token, None);
                 return Err(OidcError::new("protocol", "the session's access token has expired and there is no refresh token"));
             }
-            match self.refresh(&login.refresh_token, "", Some(&login)) {
+            let sent = Zeroizing::new(login.refresh_token.clone());
+            match self.refresh(&sent, "", Some(&login)) {
                 Ok(mut refreshed) => {
                     refreshed.session_id = session_id.to_string();
-                    if !self.write_if_generation(&slot, generation, session_id, Some(refreshed.clone())) {
+                    if !self.write_back(store.as_ref(), &slot, generation, &key, version, &sent, Some(refreshed.clone())) {
                         return Err(OidcError::new("protocol", "the session ended while its tokens were being refreshed"));
                     }
                     Ok(refreshed)
                 }
                 Err(err) => {
-                    self.write_if_generation(&slot, generation, session_id, None);
+                    if err.oauth_error == "invalid_grant" {
+                        // Another process sharing the store may have rotated
+                        // this refresh token first: its tokens are the
+                        // session's. Its write-back can trail the provider's
+                        // refusal of ours, so the store is read again for up
+                        // to REFRESH_RACE_GRACE_MS before the entry goes.
+                        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(REFRESH_RACE_GRACE_MS);
+                        loop {
+                            match store.get_versioned(&key) {
+                                Some((_, now)) if now.refresh_token != *sent && !now.refresh_token.is_empty() => return Ok(now),
+                                Some(_) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(25)),
+                                _ => break,
+                            }
+                        }
+                    }
+                    self.write_back(store.as_ref(), &slot, generation, &key, version, &sent, None);
                     Err(OidcError::oauth(&err.code, format!("the session's refresh was refused: {}", err.message), &err.oauth_error))
                 }
             }
@@ -1216,14 +1495,20 @@ impl RelyingParty {
     pub fn update_session(&self, session_id: &str, login: Login) -> bool {
         let slots = self.session_slots.lock().unwrap_or_else(|e| e.into_inner());
         let store = self.store();
-        if store.get(session_id).is_none() {
+        let key = Self::store_key(store.as_ref(), session_id);
+        let Some((version, _)) = store.get_versioned(&key) else {
             return false;
-        }
+        };
         if let Some(slot) = slots.get(session_id) {
             *slot.generation.lock().unwrap_or_else(|e| e.into_inner()) += 1;
         }
-        store.set(session_id, login);
-        true
+        match store.compare_and_set(&key, version, Some(login.clone())) {
+            Some(done) => done,
+            None => {
+                store.set(&key, login);
+                true
+            }
+        }
     }
 
     /// Clears a session's cached tokens (sign-out, a CAEP session-revoked). A
@@ -1240,24 +1525,48 @@ impl RelyingParty {
         if let Some(slot) = slots.get(session_id) {
             *slot.generation.lock().unwrap_or_else(|e| e.into_inner()) += 1;
         }
+        let store = self.store();
+        let key = Self::store_key(store.as_ref(), session_id);
         match login {
-            Some(login) => self.store().set(session_id, login),
-            None => self.store().remove(session_id),
+            Some(login) => store.set(&key, login),
+            None => store.remove(&key),
         }
     }
 
-    /// Compare-and-set: writes (or removes) the session only while the slot's
-    /// generation is still `generation`.
-    fn write_if_generation(&self, slot: &SessionSlot, generation: u64, session_id: &str, login: Option<Login>) -> bool {
+    /// The refresh's write-back: only while this process's generation is
+    /// unchanged AND, in a store with compare-and-set, only over the entry
+    /// that was read (`version`). A version moved by something that left the
+    /// refresh token alone (a recorded use) is retried; a removal, a new
+    /// sign-in or another process's refresh is not overwritten. A store
+    /// without compare-and-set gets get, check (same refresh token), set.
+    #[allow(clippy::too_many_arguments)]
+    fn write_back(&self, store: &dyn SessionStore, slot: &SessionSlot, generation: u64, key: &str, version: u64, sent: &str, login: Option<Login>) -> bool {
         let current = slot.generation.lock().unwrap_or_else(|e| e.into_inner());
         if *current != generation {
             return false;
         }
-        match login {
-            Some(login) => self.store().set(session_id, login),
-            None => self.store().remove(session_id),
+        let mut expected = version;
+        for _ in 0..4 {
+            match store.compare_and_set(key, expected, login.clone()) {
+                Some(true) => return true,
+                Some(false) => match store.get_versioned(key) {
+                    Some((now, entry)) if entry.refresh_token == sent && now != expected => expected = now,
+                    _ => return false,
+                },
+                None => {
+                    match store.get(key) {
+                        Some(entry) if entry.refresh_token == sent => {}
+                        _ => return false,
+                    }
+                    match login {
+                        Some(login) => store.set(key, login),
+                        None => store.remove(key),
+                    }
+                    return true;
+                }
+            }
         }
-        true
+        false
     }
 
     fn session_slot(&self, session_id: &str) -> Arc<SessionSlot> {
@@ -1283,6 +1592,15 @@ impl RelyingParty {
         }
         used.insert(key, now);
         Ok(())
+    }
+}
+
+/// The idle timeout and absolute lifetime of the default store
+/// (`sessionIdleTimeoutSec`, `sessionAbsoluteLifetimeSec`; 0 turns one off).
+pub(crate) fn session_lifetimes(config: &JsonMap) -> Lifetimes {
+    Lifetimes {
+        idle_sec: config.get("sessionIdleTimeoutSec").and_then(|v| v.as_u64()).unwrap_or(crate::token_cache::DEFAULT_IDLE_TIMEOUT_SEC),
+        absolute_sec: config.get("sessionAbsoluteLifetimeSec").and_then(|v| v.as_u64()).unwrap_or(crate::token_cache::DEFAULT_ABSOLUTE_LIFETIME_SEC),
     }
 }
 

@@ -62,6 +62,8 @@ struct Provider {
     /// Sign ID tokens with the second key (`op2`), published in the JWKS once set.
     rotated: Mutex<bool>,
     seq: AtomicU64,
+    /// A refresh token answers once (it is removed when it is presented).
+    one_time_refresh: std::sync::atomic::AtomicBool,
 }
 
 fn second_key() -> &'static RsaPrivateKey {
@@ -87,6 +89,7 @@ fn start_provider() -> &'static Provider {
         jwks_calls: AtomicUsize::new(0),
         rotated: Mutex::new(false),
         seq: AtomicU64::new(0),
+        one_time_refresh: std::sync::atomic::AtomicBool::new(false),
     }));
     thread::spawn(move || {
         for stream in listener.incoming() {
@@ -177,7 +180,9 @@ fn op_handle(op: &Provider, req: &Req) -> (u16, Vec<(String, String)>, Vec<u8>) 
                     json_res(200, json!({"access_token": "app-token", "token_type": "Bearer", "expires_in": 300}))
                 }
                 Some("refresh_token") => {
-                    let Some(subject) = op.refresh.lock().unwrap().get(params.get("refresh_token").map(String::as_str).unwrap_or("")).cloned() else {
+                    let presented = params.get("refresh_token").map(String::as_str).unwrap_or("");
+                    let found = if op.one_time_refresh.load(Ordering::SeqCst) { op.refresh.lock().unwrap().remove(presented) } else { op.refresh.lock().unwrap().get(presented).cloned() };
+                    let Some(subject) = found else {
                         return json_res(400, json!({"error": "invalid_grant"}));
                     };
                     op.refreshes.fetch_add(1, Ordering::SeqCst);
@@ -717,4 +722,286 @@ fn concurrency_concurrent_starts_make_one_stream_and_one_poll_thread() {
     assert_eq!(*tx.created.lock().unwrap(), 1, "one stream for four concurrent starts");
     receiver.stop();
     assert!(!receiver.health().running);
+}
+
+// ---- the token cache (#93): sealed entries, hashed slots, shared stores ----------------
+
+use crate::token_cache::{MemoryBackend, StaticKeyProvider};
+use crate::{EncryptedSessionStore, Lifetimes};
+
+const CAEP: &str = "https://schemas.openid.net/secevent/caep/event-type/";
+const RISC: &str = "https://schemas.openid.net/secevent/risc/event-type/";
+
+fn shared_keys() -> Arc<StaticKeyProvider> {
+    Arc::new(StaticKeyProvider::new(&[0x11; 32], &[("k1", &[0x22; 32])]).unwrap())
+}
+
+/// Two relying parties ("processes") over one backing store with one key.
+fn two_processes(op: &Provider) -> (Arc<RelyingParty>, Arc<RelyingParty>, Arc<MemoryBackend>) {
+    let backend = Arc::new(MemoryBackend::new(10_000, 0));
+    let keys = shared_keys();
+    let one = relying_party(op);
+    let two = relying_party(op);
+    for rp in [&one, &two] {
+        rp.set_session_store(Arc::new(EncryptedSessionStore::new(backend.clone(), keys.clone(), Lifetimes::default())));
+    }
+    (one, two, backend)
+}
+
+fn sign_in(rp: &RelyingParty, user: &str, sid: &str) -> Login {
+    let (txn, query) = browse(rp, user);
+    rp.complete_session(&query, &txn, sid).unwrap()
+}
+
+#[test]
+fn the_default_store_seals_every_entry_and_never_keys_by_the_session_id() {
+    let op = start_provider();
+    let rp = relying_party(op);
+    let store = Arc::new(MemorySessionStore::default());
+    rp.set_session_store(store.clone());
+    let login = sign_in(&rp, "sealed-user", "session-handle-1");
+    let raw = store.raw_entries();
+    assert!(!raw.is_empty());
+    for (slot, envelope) in &raw {
+        assert!(!slot.contains("session-handle-1"), "a slot is never the session id");
+        for secret in [&login.access_token, &login.refresh_token, &login.id_token, &"sealed-user".to_string()] {
+            assert!(!envelope.contains(secret.as_str()), "nothing of the sign-in is stored in the clear");
+        }
+        let parsed: Value = serde_json::from_str(envelope).unwrap();
+        assert_eq!(parsed["v"], 1);
+    }
+    assert_eq!(rp.session("session-handle-1").unwrap().access_token, login.access_token);
+}
+
+#[test]
+fn the_default_relying_party_works_with_every_opt_in_off() {
+    // No key provider, no shared store, no receiver: sign in, read, refresh, sign out.
+    let op = start_provider();
+    let rp = relying_party(op);
+    let login = sign_in(&rp, "plain-default", "d1");
+    expire(&rp, "d1");
+    let access = rp.session_access_token("d1").unwrap();
+    assert_ne!(access.access_token, login.access_token);
+    rp.remove_session("d1");
+    assert!(rp.session("d1").is_none());
+}
+
+#[derive(Default)]
+struct PlainStore {
+    keys: Mutex<Vec<String>>,
+    map: Mutex<HashMap<String, Login>>,
+}
+
+impl SessionStore for PlainStore {
+    fn get(&self, id: &str) -> Option<Login> {
+        self.map.lock().unwrap().get(id).cloned()
+    }
+    fn set(&self, id: &str, login: Login) {
+        self.keys.lock().unwrap().push(id.to_string());
+        self.map.lock().unwrap().insert(id.to_string(), login);
+    }
+    fn remove(&self, id: &str) {
+        self.map.lock().unwrap().remove(id);
+    }
+}
+
+#[test]
+fn an_application_store_without_a_key_keeps_working_under_hashed_slots() {
+    let op = start_provider();
+    let rp = relying_party(op);
+    let store = Arc::new(PlainStore::default());
+    rp.set_session_store(store.clone());
+    sign_in(&rp, "app-store-user", "app-session");
+    let key = rp.session_store_key("app-session");
+    assert_ne!(key, "app-session");
+    assert!(store.keys.lock().unwrap().iter().all(|k| k == &key), "the store only ever sees the slot");
+    assert!(rp.session("app-session").is_some());
+    expire(&rp, "app-session");
+    assert!(rp.session_access_token("app-session").is_ok(), "get, check, set without compare-and-set");
+    rp.remove_session("app-session");
+    assert!(rp.session("app-session").is_none());
+}
+
+#[test]
+fn two_processes_share_an_encrypted_store() {
+    let op = start_provider();
+    let (one, two, backend) = two_processes(op);
+    let login = sign_in(&one, "shared-user", "shared-1");
+    assert_eq!(two.session("shared-1").map(|l| l.access_token), Some(login.access_token.clone()));
+    for slot in backend.slots() {
+        assert!(!backend.raw(&slot).unwrap().contains(&login.access_token));
+    }
+    two.remove_session("shared-1");
+    assert!(one.session("shared-1").is_none(), "a sign-out in one process is seen by the other");
+    // A process with another key reads nothing, and the entry is dropped.
+    sign_in(&one, "shared-user", "shared-2");
+    let stranger = relying_party(op);
+    let other = Arc::new(StaticKeyProvider::new(&[0x11; 32], &[("k9", &[0x99; 32])]).unwrap());
+    stranger.set_session_store(Arc::new(EncryptedSessionStore::new(backend.clone(), other, Lifetimes::default())));
+    assert!(stranger.session("shared-2").is_none());
+    assert!(one.session("shared-2").is_none(), "an entry that does not open is deleted");
+}
+
+#[test]
+fn an_entry_past_its_idle_timeout_is_no_session() {
+    let op = start_provider();
+    let rp = relying_party(op);
+    let now = Arc::new(AtomicU64::new(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64));
+    let clock = {
+        let now = now.clone();
+        Arc::new(move || now.load(Ordering::SeqCst))
+    };
+    let store = EncryptedSessionStore::new(Arc::new(MemoryBackend::default()), shared_keys(), Lifetimes { idle_sec: 60, absolute_sec: 600 }).with_clock(clock);
+    rp.set_session_store(Arc::new(store));
+    sign_in(&rp, "idle-user", "idle-1");
+    now.fetch_add(59_000, Ordering::SeqCst);
+    assert!(rp.session("idle-1").is_some());
+    now.fetch_add(61_000, Ordering::SeqCst);
+    assert!(rp.session("idle-1").is_none(), "idle for more than the timeout");
+    assert!(rp.session_access_token("idle-1").is_err());
+}
+
+#[test]
+fn concurrency_a_rotation_by_another_process_is_adopted_not_signed_out() {
+    let op = start_provider();
+    op.one_time_refresh.store(true, Ordering::SeqCst);
+    op.refresh_delay_all.store(30, Ordering::SeqCst);
+    let (one, two, _) = two_processes(op);
+    let mut adopted = 0;
+    for round in 0..20 {
+        let sid = format!("rot-{round}");
+        sign_in(&one, &format!("rot-user-{round}"), &sid);
+        expire(&one, &sid);
+        let barrier = Arc::new(Barrier::new(2));
+        let handles: Vec<_> = [Arc::clone(&one), Arc::clone(&two)]
+            .into_iter()
+            .map(|rp| {
+                let (barrier, sid) = (Arc::clone(&barrier), sid.clone());
+                thread::spawn(move || {
+                    barrier.wait();
+                    rp.session_access_token(&sid).map(|a| a.access_token)
+                })
+            })
+            .collect();
+        let answers: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let tokens: Vec<&String> = answers.iter().filter_map(|a| a.as_ref().ok()).collect();
+        assert_eq!(tokens.len(), 2, "round {round}: both processes get a token: {answers:?}");
+        if tokens[0] == tokens[1] {
+            adopted += 1;
+        }
+        let stored = one.session(&sid).expect("the session survives the race");
+        assert_eq!(&stored.access_token, tokens[0]);
+    }
+    assert!(adopted > 0, "the race was exercised");
+}
+
+#[test]
+fn concurrency_revocation_in_another_process_wins_over_a_refresh() {
+    let op = start_provider();
+    op.refresh_delay_all.store(5, Ordering::SeqCst);
+    let (one, two, _) = two_processes(op);
+    for round in 0..60 {
+        let sid = format!("rev-{round}");
+        let user = format!("rev-user-{round}");
+        sign_in(&one, &user, &sid);
+        expire(&one, &sid);
+        let barrier = Arc::new(Barrier::new(2));
+        let refresher = {
+            let (rp, sid, barrier) = (Arc::clone(&one), sid.clone(), Arc::clone(&barrier));
+            thread::spawn(move || {
+                barrier.wait();
+                let _ = rp.session_access_token(&sid);
+            })
+        };
+        let revoker = {
+            let (rp, user, barrier) = (Arc::clone(&two), user.clone(), Arc::clone(&barrier));
+            let delay = (round % 6) as u64 * 2;
+            thread::spawn(move || {
+                barrier.wait();
+                thread::sleep(Duration::from_millis(delay));
+                rp.remove_sessions_of_subject(&user)
+            })
+        };
+        refresher.join().unwrap();
+        let removed = revoker.join().unwrap();
+        if removed > 0 {
+            assert!(one.session(&sid).is_none(), "round {round}: a revoked session is never written back");
+        }
+    }
+}
+
+fn signals_receiver(tx: &Transmitter, rp: &Arc<RelyingParty>) -> SignalsReceiver {
+    let receiver = SignalsReceiver::new(
+        &tx.url,
+        Arc::new(|_, _| {}),
+        ReceiverOptions { relying_party: Some(Arc::clone(rp)), poll_interval_ms: 60_000, on_error: Some(Arc::new(|_| {})), ..ReceiverOptions::default() },
+    )
+    .unwrap();
+    receiver.start().unwrap();
+    receiver
+}
+
+#[test]
+fn shared_signals_remove_exactly_the_affected_sessions_in_every_process() {
+    let op = start_provider();
+    let tx = start_transmitter();
+    let (one, two, _) = two_processes(op);
+    let receiver = signals_receiver(tx, &one);
+    let alice = |n: u32| json!({"format": "iss_sub", "iss": tx.url, "sub": format!("alice-{n}")});
+    let revoking = [
+        format!("{CAEP}session-revoked"),
+        format!("{CAEP}credential-change"),
+        format!("{CAEP}token-claims-change"),
+        format!("{RISC}sessions-revoked"),
+        format!("{RISC}account-disabled"),
+        format!("{RISC}account-purged"),
+        format!("{RISC}credential-compromise"),
+        format!("{RISC}identifier-changed"),
+    ];
+    for (n, event) in revoking.iter().enumerate() {
+        let n = n as u32;
+        let person = format!("alice-{n}");
+        sign_in(&one, &person, &format!("a{n}-one"));
+        sign_in(&two, &person, &format!("a{n}-two"));
+        sign_in(&one, &format!("bob-{n}"), &format!("b{n}"));
+        deliver(tx, event, alice(n), json!({}), None);
+        receiver.poll_once().unwrap();
+        assert!(one.session(&format!("a{n}-one")).is_none(), "{event}: the session signed in here");
+        assert!(one.session(&format!("a{n}-two")).is_none(), "{event}: the session signed in by the other process");
+        assert!(two.session(&format!("b{n}")).is_some(), "{event}: nobody else's");
+    }
+    // An event that revokes nothing leaves everyone signed in.
+    sign_in(&one, "carol", "c1");
+    deliver(tx, &format!("{CAEP}assurance-level-change"), json!({"format": "iss_sub", "iss": tx.url, "sub": "carol"}), json!({}), None);
+    receiver.poll_once().unwrap();
+    assert!(two.session("c1").is_some());
+    // session-revoked naming a provider session removes that one only.
+    sign_in(&one, "dave", "d-one");
+    sign_in(&two, "erin", "e-one");
+    deliver(tx, &format!("{CAEP}session-revoked"), json!({"format": "complex", "user": {"format": "iss_sub", "iss": tx.url, "sub": "dave"}, "session": {"format": "opaque", "id": "sid-erin"}}), json!({}), None);
+    receiver.poll_once().unwrap();
+    assert!(two.session("e-one").is_some(), "erin's provider session, named for dave, is not dave's: nothing ends");
+    assert!(one.session("d-one").is_some());
+    deliver(tx, &format!("{CAEP}session-revoked"), json!({"format": "complex", "session": {"format": "opaque", "id": "sid-erin"}}), json!({}), None);
+    receiver.poll_once().unwrap();
+    assert!(one.session("e-one").is_none(), "the provider session alone names erin's");
+    assert!(two.session("d-one").is_some());
+    receiver.stop();
+}
+
+#[test]
+fn tokens_keys_and_secrets_are_never_printed() {
+    let op = start_provider();
+    let rp = relying_party(op);
+    let login = sign_in(&rp, "printed-user", "p1");
+    let txn = rp.authorize().unwrap();
+    let printed = format!("{login:?} {:?} {txn:?} {:?}", login.access(), crate::EndSessionOptions { id_token: login.id_token.clone(), ..Default::default() });
+    for secret in [&login.access_token, &login.refresh_token, &login.id_token, &txn.code_verifier, &txn.nonce, &"p1".to_string()] {
+        assert!(!printed.contains(secret.as_str()), "{printed}");
+    }
+    assert!(printed.contains("[redacted]"));
+    let keys = shared_keys();
+    assert!(!format!("{keys:?}").contains("34, 34"));
+    let store = MemorySessionStore::default();
+    assert!(!format!("{store:?}").contains("key"));
 }

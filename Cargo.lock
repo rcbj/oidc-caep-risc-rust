@@ -946,6 +946,7 @@ dependencies = [
  "hpke",
  "iya-pep",
  "k256",
+ "libc",
  "ml-dsa",
  "ml-kem",
  "native-tls",
@@ -966,6 +967,7 @@ dependencies = [
  "url",
  "x25519-dalek",
  "x448",
+ "zeroize",
 ]
 
 [[package]]

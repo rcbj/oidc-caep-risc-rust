@@ -1,0 +1,114 @@
+---
+title: Token cache security
+---
+
+# Token cache security
+
+The relying party keeps each completed sign-in (the ID token, its claims, the access token and the refresh token) in a session store, under a session identifier the application chooses. Applications need these tokens, so the cache keeps all of them. What changes is how they are kept. Everything below is in `src/token_cache.rs` and `src/rp.rs`. `token_cache.rs` is the same file in the four Rust client libraries (oidc-caep-risc-rust, gnap-caep-risc-rust, saml2-sp-rust, wsfed-caep-rust).
+
+**A fresh install needs nothing new.** With only the required configuration (issuer, client, redirect URI), the library works as it did before. It needs no key, no external store, no KMS and no Shared Signals transmitter. Every feature that needs something from outside the process is off until the application turns it on.
+
+## Defaults
+
+| Feature | Default | How to change it |
+|---|---|---|
+| Encrypted entries in the built-in `MemorySessionStore` | **On**, with a random 256-bit key generated when the store is built and held only in memory | Nothing to set |
+| Hashed slot keys | **On**: an HMAC-SHA-256 of the session id, or SHA-256 for an application's own store | Nothing to set |
+| Idle timeout | **On**, 24 hours (`sessionIdleTimeoutSec` `86400`) | `0` turns it off |
+| Absolute lifetime | **On**, 30 days (`sessionAbsoluteLifetimeSec` `2592000`) | `0` turns it off |
+| Time to live since the last write (unchanged) | 24 hours (`sessionTtlSec` `86400`) | `0` turns it off |
+| Size bound (unchanged) | 10000 entries (`sessionMaxEntries`) | 1 or more |
+| Single-flight refresh and compare-and-set write-back | **On** in the built-in stores | An application store gets get, check, set (below) |
+| Redaction of tokens and keys in `Debug` | **On** | Nothing to set |
+| Wiping key and plaintext buffers (`zeroize`) | **On** | Nothing to set |
+| Revocation on Shared Signals events | **On once the application builds a `SignalsReceiver` with `relying_party`**. Without a receiver nothing changes | `ReceiverOptions::revoke_on` |
+| A key for a store shared by several processes | **Off** | `EncryptedSessionStore` with a `CacheKeyProvider` |
+| Process hardening (no core dumps, locked memory) | **Off** | `hardening::disable_core_dumps()`, `hardening::lock_memory()` |
+| DPoP | `auto` (unchanged; it was already the default) | `dpop`: `auto`, `always`, `never` |
+
+## Encrypted entries
+
+Every entry the library's stores hold is an envelope:
+
+```json
+{"v": 1, "kid": "<key id>", "nonce": "<12 random bytes, base64url>", "ct": "<AES-256-GCM ciphertext and tag, base64url>"}
+```
+
+The cipher is RustCrypto's `aes-gcm`, with a fresh random nonce for every write. The additional authenticated data is the UTF-8 of `iya-token-cache/v1`, the store namespace (`oidc-caep-risc/session`), the hashed slot key and the `kid`, each prefixed with its 4-byte big-endian length. An envelope copied to another slot or another namespace does not open. The plaintext carries `createdAt` and `lastUsedAt` with the sign-in.
+
+An entry that does not decrypt or authenticate is treated as no session, and it is deleted. That covers a legacy plaintext entry, another key and a tampered envelope. The user signs in again, and the application has no error to handle.
+
+## Key providers
+
+```rust
+pub trait CacheKeyProvider: Send + Sync {
+    fn current(&self) -> (String, CacheKey);        // writes use this key
+    fn by_id(&self, kid: &str) -> Option<CacheKey>; // reads use the entry's key
+    fn index_key(&self) -> CacheKey;                // slot hashes; never rotate it
+}
+```
+
+- **`MemoryKeyProvider`** (the default) generates a random key and a random index key when it is built. They are held only in memory, never exported and never printed. Entries written under them are unreadable to another process and after a restart, which is what a memory store is.
+- **`StaticKeyProvider`** (opt-in) is for a store several processes share. Build it with `StaticKeyProvider::new(index_secret, &[("k2", new_secret), ("k1", old_secret)])`, or with `from_text` for base64url text from your configuration or secret store. Every secret is at least 32 bytes. The first key is current. Older keys are still read, so after a rotation an old entry stays readable until it expires. Keep the index secret the same across rotations.
+- **A KMS**: implement `CacheKeyProvider` over it in the application. This crate never depends on a KMS or store SDK.
+
+## A store several processes share
+
+Implement `CacheBackend` over your store (Redis, SQL or any other). It stores opaque text by slot, with a version that changes on every write:
+
+```rust
+pub trait CacheBackend: Send + Sync {
+    fn get(&self, slot: &str) -> Option<(u64, String)>;
+    fn put(&self, slot: &str, value: String);
+    fn delete(&self, slot: &str);
+    fn compare_and_set(&self, slot: &str, expected: Option<u64>, next: Option<String>) -> Option<bool> { None }
+}
+
+let store = EncryptedSessionStore::new(Arc::new(MyRedis::new()), Arc::new(StaticKeyProvider::from_text(&index, &[("k1", &key)])?), Lifetimes::default());
+rp.set_session_store(Arc::new(store));
+```
+
+`compare_and_set` writes only while the slot's version is `expected` (`None` means only while the slot is empty). Without it, the cache falls back to get, check, set, which a concurrent writer can interleave with. `MemoryBackend` implements it, and its versions are never reused.
+
+**An application `SessionStore` without a key keeps working.** A store of your own that implements only `get`, `set` and `remove` behaves as before with two differences. It is handed `token_cache::sha256_slot(...)` of each session id (`RelyingParty::session_store_key`), never the id itself. The relying party also writes one warning on standard error, naming `EncryptedSessionStore`. Its entries are not encrypted.
+
+**Upgrading changes slot keys.** Sessions already in a persistent application store are under the raw session id, so each of those users signs in once again after the upgrade.
+
+## Hashed slot keys and indexes
+
+A store never sees a session id. The slot is `session.` followed by the base64url HMAC-SHA-256, under the index key, of the format, the namespace, the kind and the id. The library also records each sign-in under its person (`sub`) and its provider session (`sid`, and the person with the `sid`). The index slots are hashed the same way and their member lists are sealed. A Shared Signals event uses these indexes to reach every process that shares the store. A member whose entry is gone is pruned when its index is read.
+
+## Lifetimes
+
+Each entry carries `createdAt` and `lastUsedAt`, and every read checks them against `sessionIdleTimeoutSec` (default 24 hours) and `sessionAbsoluteLifetimeSec` (default 30 days). `0` turns either one off. An expired entry is deleted and reported as no session. There are no timers. A read writes `lastUsedAt` back at most once a minute, by compare-and-set, so reads stay cheap. A refresh keeps the entry's `createdAt`, so the absolute lifetime runs from the sign-in. For `EncryptedSessionStore`, pass `Lifetimes { idle_sec, absolute_sec }`.
+
+## Refresh
+
+- **Single-flight per session** inside the process. One refresh runs at a time, and concurrent callers wait and read its result.
+- **Compare-and-set write-back** against the version that was read. A refresh never brings back an entry that was deleted while it ran (a sign-out or a revocation, in this process or another one). It also never overwrites a new sign-in, or another process's refresh, under the same id.
+- **A rotation race.** When the provider answers `invalid_grant` for the refresh token just sent, the store is read again for up to `REFRESH_RACE_GRACE_MS` (1 second). If another process already rotated the token, its tokens are used. Otherwise the entry is deleted and the user is signed out.
+
+## Revocation on Shared Signals
+
+A `SignalsReceiver` built with `relying_party` removes the affected entries through the store, so every process sharing it sees the removal. It also keeps what it already did (`end_on`, `on_end` and the sessions it tracks). `ReceiverOptions::revoke_on` defaults to `default_revoking_events()`:
+
+| Event | What is removed |
+|---|---|
+| CAEP `session-revoked` | The provider session named by `sid`, and only the person's when the event names the person too. Otherwise every session of the person |
+| CAEP `credential-change`, `token-claims-change` | Every session of the person. The next request refreshes or signs in again |
+| RISC `sessions-revoked`, `account-disabled`, `account-purged`, `credential-compromise`, `identifier-changed` | Every session of the person |
+
+`identifier-changed` is acted on when the stream delivers it. Add it to `events_requested` to ask for it. `RelyingParty::remove_sessions_of_subject`, `remove_sessions_of_sid` and `remove_sessions_of_subject_sid` do the same removals for the application.
+
+## Redaction
+
+`Login`, `Access`, `Transaction` and `EndSessionOptions` print `[redacted]` in place of every token, the code verifier, the nonce and the session id. The key providers, `SealedCache`, `EncryptedSessionStore` and `MemorySessionStore` never print a key. The library's error messages carry no token, secret or key.
+
+## Wiping, and process hardening
+
+Keys are `Zeroizing<[u8; 32]>`, so they are wiped when dropped. The serialized sign-in, every decrypted plaintext and the refresh token sent are `Zeroizing` too. The `String` fields of `Login` are the application's, and the library does not wipe them.
+
+`token_cache::hardening` is **opt-in**. The library never calls it, because it changes the host process:
+
+- `disable_core_dumps()` calls `setrlimit(RLIMIT_CORE, 0)` and, on Linux, `prctl(PR_SET_DUMPABLE, 0)`.
+- `lock_memory()` calls `mlockall(MCL_CURRENT | MCL_FUTURE)`. It needs the privilege or a large enough `RLIMIT_MEMLOCK`.

@@ -76,8 +76,40 @@ pub fn default_events_requested() -> Vec<String> {
         .collect()
 }
 
+/// The events that remove the affected sessions from the relying party's
+/// session cache (`ReceiverOptions::revoke_on`): the sessions this receiver
+/// tracked, and through the store's indexes every session of the person (or,
+/// for `session-revoked` naming a provider session, that session) in every
+/// process that shares the store. `token-claims-change` and
+/// `credential-change` are here because the cached tokens carry what changed:
+/// the next request refreshes or signs in again.
+pub fn default_revoking_events() -> Vec<String> {
+    ["sessionRevoked", "credentialChange", "tokenClaimsChange", "sessionsRevoked", "accountDisabled", "accountPurged", "credentialCompromise", "identifierChanged"].into_iter().map(Event::get).collect()
+}
+
 pub fn default_ending_events() -> Vec<String> {
     ["sessionRevoked", "accountDisabled", "accountPurged", "credentialCompromise", "sessionsRevoked"].into_iter().map(Event::get).collect()
+}
+
+/// Removes an event's sessions through the relying party's store (every
+/// process sharing it): for `session-revoked` naming a provider session, that
+/// session (of that person, when the event names one too); otherwise every
+/// session of the person.
+fn revoke_in_store(rp: &RelyingParty, event_type: &str, subject: &HashMap<String, String>) -> usize {
+    let person = subject.get("person").filter(|v| !v.is_empty());
+    let idp = subject.get("idpSession").filter(|v| !v.is_empty());
+    if event_type == Event::get("sessionRevoked") {
+        if let Some(idp) = idp {
+            return match person {
+                Some(person) => rp.remove_sessions_of_subject_sid(person, idp),
+                None => rp.remove_sessions_of_sid(idp),
+            };
+        }
+    }
+    match person {
+        Some(person) => rp.remove_sessions_of_subject(person),
+        None => 0,
+    }
 }
 
 fn present<'a>(document: &'a JsonMap, names: &[&str]) -> Option<&'a Value> {
@@ -320,6 +352,9 @@ pub struct ReceiverOptions {
     pub scope: String,
     pub events_requested: Vec<String>,
     pub end_on: Vec<String>,
+    /// The events that remove the affected sessions from the relying party's
+    /// session cache (needs `relying_party`). Empty: `default_revoking_events()`.
+    pub revoke_on: Vec<String>,
     pub description: String,
     pub poll_interval_ms: i64,
     pub max_events: i64,
@@ -343,7 +378,7 @@ pub struct ReceiverOptions {
 
 impl Default for ReceiverOptions {
     fn default() -> Self {
-        Self { tls_ca: None, headers: None, relying_party: None, scope: String::new(), events_requested: Vec::new(), end_on: Vec::new(), description: String::new(), poll_interval_ms: 0, max_events: 0, on_error: None, add_subjects: true }
+        Self { tls_ca: None, headers: None, relying_party: None, scope: String::new(), events_requested: Vec::new(), end_on: Vec::new(), revoke_on: Vec::new(), description: String::new(), poll_interval_ms: 0, max_events: 0, on_error: None, add_subjects: true }
     }
 }
 
@@ -445,6 +480,7 @@ pub struct SignalsReceiver {
     scope: String,
     events_requested: Vec<String>,
     end_on: Vec<String>,
+    revoke_on: Vec<String>,
     description: String,
     poll_ms: i64,
     max_events: i64,
@@ -496,6 +532,7 @@ impl SignalsReceiver {
             handlers.insert(crate::pep::POLICIES_CHANGED_EVENT.to_string(), vec![handler]);
         }
         let end_on = if opts.end_on.is_empty() { default_ending_events() } else { opts.end_on };
+        let revoke_on = if opts.revoke_on.is_empty() { default_revoking_events() } else { opts.revoke_on };
         let poll = if opts.poll_interval_ms <= 0 { 5000 } else { opts.poll_interval_ms };
         let max_events = if opts.max_events <= 0 { 50 } else { opts.max_events };
         // The configuration's switch (resolve_config checked it is a boolean).
@@ -510,6 +547,7 @@ impl SignalsReceiver {
             scope: if opts.scope.is_empty() { "ssf.manage".to_string() } else { opts.scope },
             events_requested: events,
             end_on,
+            revoke_on,
             description: opts.description,
             poll_ms: poll,
             max_events,
@@ -711,6 +749,7 @@ impl SignalsReceiver {
             relying_party: self.relying_party.clone(),
             scope: self.scope.clone(),
             end_on: self.end_on.clone(),
+            revoke_on: self.revoke_on.clone(),
             poll_ms: self.poll_ms,
             max_events: self.max_events,
             on_error: self.on_error.clone(),
@@ -731,6 +770,7 @@ struct Worker {
     relying_party: Option<Arc<RelyingParty>>,
     scope: String,
     end_on: Vec<String>,
+    revoke_on: Vec<String>,
     poll_ms: i64,
     max_events: i64,
     on_error: Option<Arc<dyn Fn(&str) + Send + Sync>>,
@@ -1113,6 +1153,14 @@ impl Worker {
                 iat: payload.get("iat").and_then(as_f64),
                 txn: payload.get("txn").and_then(|v| v.as_str()).unwrap_or("").to_string(),
             };
+            if self.revoke_on.iter().any(|item| item == &event_type) {
+                if let Some(rp) = &self.relying_party {
+                    for local_id in &sessions {
+                        rp.remove_session(local_id);
+                    }
+                    revoke_in_store(rp, &event_type, &event.subject);
+                }
+            }
             if ended {
                 if let Some(rp) = &self.relying_party {
                     for local_id in &sessions {
