@@ -14,6 +14,11 @@ use crate::cryptotable::{self, Kind, Provider};
 use crate::sigsign::SigningKey;
 use crate::{idtoken, joseprovider, jwe, verify_compact_jws};
 
+use base64::alphabet;
+use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig, URL_SAFE_NO_PAD};
+use base64::engine::DecodePaddingMode;
+use base64::Engine;
+
 const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 /// `text` with the lowest bit of its last character's six flipped, which a
@@ -27,7 +32,18 @@ fn non_canonical(text: &str) -> Option<String> {
     let index = ALPHABET.iter().position(|c| *c == last).unwrap();
     let mut out = text[..text.len() - 1].to_string();
     out.push(ALPHABET[index ^ 1] as char);
+    // The case is not vacuous: a decoder that ignores the unused bits reads
+    // exactly the original octets, so only strictness can refuse it.
+    let original = lenient().decode(text).expect("the original is base64url");
+    assert_eq!(lenient().decode(&out).expect("a lenient decoder reads it"), original, "only unused bits changed");
+    assert!(URL_SAFE_NO_PAD.decode(&out).is_err(), "the strict decoder refuses it");
     Some(out)
+}
+
+/// A decoder that accepts nonzero unused trailing bits: the behaviour the
+/// tests prove this library does NOT have.
+fn lenient() -> GeneralPurpose {
+    GeneralPurpose::new(&alphabet::URL_SAFE, GeneralPurposeConfig::new().with_encode_padding(false).with_decode_padding_mode(DecodePaddingMode::RequireNone).with_decode_allow_trailing_bits(true))
 }
 
 /// `token` with segment `n` made non-canonical.
