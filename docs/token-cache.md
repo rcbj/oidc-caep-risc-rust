@@ -98,11 +98,21 @@ A `SignalsReceiver` built with `relying_party` removes the affected entries thro
 | CAEP `credential-change`, `token-claims-change` | Every session of the person. The next request refreshes or signs in again |
 | RISC `sessions-revoked`, `account-disabled`, `account-purged`, `credential-compromise`, `identifier-changed` | Every session of the person |
 
-`identifier-changed` is acted on when the stream delivers it. Add it to `events_requested` to ask for it. `RelyingParty::remove_sessions_of_subject`, `remove_sessions_of_sid` and `remove_sessions_of_subject_sid` do the same removals for the application.
+`identifier-changed` is acted on when the stream delivers it. Add it to `events_requested` to ask for it. `RelyingParty::remove_sessions_of_subject`, `remove_sessions_of_sid` and `remove_sessions_of_subject_sid` do the same removals for the application. They return `Result<usize, String>`. When a removal fails (a store or key error), the receiver does not acknowledge the SET, so the transmitter delivers it again. `SessionStore::index_session` and `remove_indexed` return `Result` too, and a sign-in whose session cannot be indexed is refused, not kept unlisted.
 
 ## Redaction
 
 `Login`, `Access`, `Transaction` and `EndSessionOptions` print `[redacted]` in place of every token, the code verifier, the nonce and the session id. The key providers, `SealedCache`, `EncryptedSessionStore` and `MemorySessionStore` never print a key. The library's error messages carry no token, secret or key.
+
+
+## Indexes, bounds and versions
+
+- An index list (person, session or grant to entries) is never read as empty, and never overwritten, while its key is unavailable. The operation reports `KeyUnavailable` instead.
+- An entry is listed in its indexes before it is written. A listed member whose entry does not exist yet is not pruned for 60 seconds. So a failure part-way leaves a listed entry that does not exist, never a stored entry that an event cannot find.
+- At the size bound, an entry past its expiry goes first, then the oldest-written. The choice is made from plaintext, identifier-free metadata, without opening any entry. A sealed index removes an entry together with its index rows, and a live entry's index row is never dropped to make room.
+- Versions are below 2^53, so they survive JSON, and they are never reused.
+- Base64url is canonical: a padded or otherwise non-canonical envelope is malformed.
+- An account-wide event that names `{user, session}` ends every session of the person. Only CAEP `session-revoked` is narrowed to the session it names.
 
 ## Wiping, and process hardening
 

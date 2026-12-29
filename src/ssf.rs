@@ -95,7 +95,9 @@ pub fn default_ending_events() -> Vec<String> {
 /// process sharing it): for `session-revoked` naming a provider session, that
 /// session (of that person, when the event names one too); otherwise every
 /// session of the person.
-fn revoke_in_store(rp: &RelyingParty, event_type: &str, subject: &HashMap<String, String>) -> usize {
+/// An error (a store or key error) means some may remain, and the SET is
+/// then not acknowledged, so the transmitter delivers it again.
+fn revoke_in_store(rp: &RelyingParty, event_type: &str, subject: &HashMap<String, String>) -> Result<usize, String> {
     let person = subject.get("person").filter(|v| !v.is_empty());
     let idp = subject.get("idpSession").filter(|v| !v.is_empty());
     if event_type == Event::get("sessionRevoked") {
@@ -108,9 +110,13 @@ fn revoke_in_store(rp: &RelyingParty, event_type: &str, subject: &HashMap<String
     }
     match person {
         Some(person) => rp.remove_sessions_of_subject(person),
-        None => 0,
+        None => Ok(0),
     }
 }
+
+/// The code of a SET that was neither acknowledged nor refused: a removal
+/// from the session store failed, and the transmitter delivers it again.
+const RETRY_LATER: &str = "ssf-retry";
 
 fn present<'a>(document: &'a JsonMap, names: &[&str]) -> Option<&'a Value> {
     names.iter().find_map(|name| document.get(*name).filter(|v| !v.is_null()))
@@ -1060,6 +1066,11 @@ impl Worker {
                 continue;
             };
             if let Err(err) = self.handle(jti, token) {
+                if err.code == RETRY_LATER {
+                    // Neither acknowledged nor refused: delivered again.
+                    self.report(&format!("ssf: SET {jti} not acknowledged: {err}"));
+                    continue;
+                }
                 self.report(&format!("ssf: SET {jti} refused: {err}"));
                 let code = if err.code == "signature" { "invalid_key" } else { "invalid_request" };
                 let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -1158,7 +1169,9 @@ impl Worker {
                     for local_id in &sessions {
                         rp.remove_session(local_id);
                     }
-                    revoke_in_store(rp, &event_type, &event.subject);
+                    if let Err(e) = revoke_in_store(rp, &event_type, &event.subject) {
+                        return Err(OidcError::new(RETRY_LATER, format!("the sessions of a {event_type} event could not all be removed from the session store ({e})")));
+                    }
                 }
             }
             if ended {
@@ -1205,6 +1218,7 @@ impl Worker {
         if event_type == Event::get("verification") || event_type == Event::get("streamUpdated") {
             return Vec::new();
         }
+        let mut by_session = Vec::new();
         if let Some(idp) = subject.get("idpSession").filter(|v| !v.is_empty()) {
             // When the event also names the person, a session of somebody else
             // that happens to carry the same provider session id is not theirs.
@@ -1215,9 +1229,12 @@ impl Worker {
                     mine.is_empty() || mine == *p
                 })
             });
-            if !found.is_empty() || event_type == Event::get("sessionRevoked") {
+            // Only CAEP session-revoked is about one session; every other
+            // event naming `{user, session}` is about the whole account.
+            if event_type == Event::get("sessionRevoked") {
                 return found;
             }
+            by_session = found;
         }
         if let Some(person) = subject.get("person").filter(|v| !v.is_empty()) {
             return self.index.lock().unwrap_or_else(|e| e.into_inner()).find(|session| map_str(session, "person") == *person);
@@ -1226,7 +1243,8 @@ impl Worker {
             let wanted = email.to_ascii_lowercase();
             return self.index.lock().unwrap_or_else(|e| e.into_inner()).find(|session| map_str(session, "email") == wanted);
         }
-        Vec::new()
+        // An account-wide event that names only a session: that session.
+        by_session
     }
 
     fn verify(&self, state: &str) -> Result<(), OidcError> {

@@ -943,7 +943,7 @@ fn concurrency_revocation_in_another_process_wins_over_a_refresh() {
             })
         };
         refresher.join().unwrap();
-        let removed = revoker.join().unwrap();
+        let removed = revoker.join().unwrap().unwrap();
         if removed > 0 {
             assert!(one.session(&sid).is_none(), "round {round}: a revoked session is never written back");
         }
@@ -1006,6 +1006,89 @@ fn shared_signals_remove_exactly_the_affected_sessions_in_every_process() {
     receiver.poll_once().unwrap();
     assert!(one.session("e-one").is_none(), "the provider session alone names erin's");
     assert!(two.session("d-one").is_some());
+    receiver.stop();
+}
+
+/// A session store whose index removals fail while `down` is set (a store
+/// or key outage), delegating everything else.
+struct FlakyIndexStore {
+    inner: EncryptedSessionStore,
+    down: std::sync::atomic::AtomicBool,
+}
+
+impl SessionStore for FlakyIndexStore {
+    fn get(&self, id: &str) -> Option<Login> {
+        self.inner.get(id)
+    }
+
+    fn set(&self, id: &str, login: Login) {
+        self.inner.set(id, login)
+    }
+
+    fn remove(&self, id: &str) {
+        self.inner.remove(id)
+    }
+
+    fn protects_keys(&self) -> bool {
+        true
+    }
+
+    fn get_versioned(&self, id: &str) -> Option<(u64, Login)> {
+        self.inner.get_versioned(id)
+    }
+
+    fn compare_and_set(&self, id: &str, expected: u64, next: Option<Login>) -> Option<bool> {
+        self.inner.compare_and_set(id, expected, next)
+    }
+
+    fn index_session(&self, kind: &str, value: &str, id: &str) -> Result<(), String> {
+        self.inner.index_session(kind, value, id)
+    }
+
+    fn remove_indexed(&self, kind: &str, value: &str) -> Result<usize, String> {
+        if self.down.load(Ordering::SeqCst) {
+            return Err("the store is down".into());
+        }
+        self.inner.remove_indexed(kind, value)
+    }
+}
+
+#[test]
+fn a_set_whose_removal_failed_is_not_acknowledged_and_is_handled_on_redelivery() {
+    let op = start_provider();
+    let tx = start_transmitter();
+    let rp = relying_party(op);
+    let store = Arc::new(FlakyIndexStore { inner: EncryptedSessionStore::new(Arc::new(MemoryBackend::default()), shared_keys(), Lifetimes::default()), down: std::sync::atomic::AtomicBool::new(true) });
+    rp.set_session_store(store.clone());
+    let receiver = signals_receiver(tx, &rp);
+    sign_in(&rp, "gail", "g1");
+    let jti = deliver(tx, &format!("{RISC}account-disabled"), json!({"format": "iss_sub", "iss": tx.url, "sub": "gail"}), json!({}), None);
+    receiver.poll_once().unwrap();
+    receiver.poll_once().unwrap();
+    assert!(!tx.acked.lock().unwrap().contains(&jti), "not acknowledged while the removal failed");
+    assert!(!tx.errs.lock().unwrap().contains_key(&jti), "and not refused either");
+    assert!(rp.session("g1").is_some());
+    store.down.store(false, Ordering::SeqCst);
+    receiver.poll_once().unwrap();
+    receiver.poll_once().unwrap();
+    assert!(rp.session("g1").is_none(), "the redelivered SET removed it");
+    assert!(tx.acked.lock().unwrap().contains(&jti));
+    receiver.stop();
+}
+
+#[test]
+fn an_account_wide_event_naming_a_session_ends_every_session_of_the_person() {
+    let op = start_provider();
+    let tx = start_transmitter();
+    let (one, two, _) = two_processes(op);
+    let receiver = signals_receiver(tx, &one);
+    sign_in(&one, "hank", "h1");
+    sign_in(&two, "hank", "h2");
+    sign_in(&one, "ivy", "i1");
+    deliver(tx, &format!("{RISC}account-disabled"), json!({"format": "complex", "user": {"format": "iss_sub", "iss": tx.url, "sub": "hank"}, "session": {"format": "opaque", "id": "sid-nobody"}}), json!({}), None);
+    receiver.poll_once().unwrap();
+    assert!(one.session("h1").is_none() && one.session("h2").is_none(), "every session of the account, not the one named");
+    assert!(two.session("i1").is_some());
     receiver.stop();
 }
 

@@ -282,11 +282,16 @@ pub trait SessionStore: Send + Sync {
     }
 
     /// Records the session under an index (`sub` or `sid`, and its value).
-    fn index_session(&self, _kind: &str, _value: &str, _session_id: &str) {}
+    /// It is called BEFORE the session is written; an error stops the
+    /// sign-in, so a session is never stored and unlisted.
+    fn index_session(&self, _kind: &str, _value: &str, _session_id: &str) -> Result<(), String> {
+        Ok(())
+    }
 
-    /// Removes every session recorded under an index; answers how many.
-    fn remove_indexed(&self, _kind: &str, _value: &str) -> usize {
-        0
+    /// Removes every session recorded under an index; answers how many. An
+    /// error (a store or key error) means the removal may be incomplete.
+    fn remove_indexed(&self, _kind: &str, _value: &str) -> Result<usize, String> {
+        Ok(0)
     }
 }
 
@@ -394,24 +399,28 @@ impl SessionStore for EncryptedSessionStore {
         Some(self.sessions.replace(&slot, Some(expected), body.as_ref().map(|b| &b[..]), Some(current.created_at_ms)))
     }
 
-    fn index_session(&self, kind: &str, value: &str, session_id: &str) {
+    fn index_session(&self, kind: &str, value: &str, session_id: &str) -> Result<(), String> {
         if value.is_empty() {
-            return;
+            return Ok(());
         }
-        self.index.index_add(&self.index.slot(kind, value), &self.slot(session_id));
+        // The member's expiry hint is the session's absolute lifetime: a
+        // session cannot outlive it, so neither need its index row.
+        let absolute = self.sessions.lifetimes().absolute_sec;
+        let until = (absolute > 0).then(|| (SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)).saturating_add(absolute.saturating_mul(1000)));
+        self.index.index_add(&self.index.slot(kind, value), &self.slot(session_id), until, &self.sessions).map_err(|e| e.to_string())
     }
 
-    fn remove_indexed(&self, kind: &str, value: &str) -> usize {
+    fn remove_indexed(&self, kind: &str, value: &str) -> Result<usize, String> {
         if value.is_empty() {
-            return 0;
+            return Ok(0);
         }
         let index = self.index.slot(kind, value);
-        let members = self.index.index_members(&index, &self.sessions);
+        let members = self.index.index_members(&index, &self.sessions).map_err(|e| e.to_string())?;
         for member in &members {
             self.sessions.remove(member);
-            self.index.index_remove(&index, member);
+            self.index.index_remove(&index, member).map_err(|e| e.to_string())?;
         }
-        members.len()
+        Ok(members.len())
     }
 }
 
@@ -512,11 +521,11 @@ impl SessionStore for MemorySessionStore {
         self.sealed.compare_and_set(session_id, expected, next)
     }
 
-    fn index_session(&self, kind: &str, value: &str, session_id: &str) {
+    fn index_session(&self, kind: &str, value: &str, session_id: &str) -> Result<(), String> {
         self.sealed.index_session(kind, value, session_id)
     }
 
-    fn remove_indexed(&self, kind: &str, value: &str) -> usize {
+    fn remove_indexed(&self, kind: &str, value: &str) -> Result<usize, String> {
         self.sealed.remove_indexed(kind, value)
     }
 }
@@ -936,19 +945,20 @@ impl RelyingParty {
     /// store, which every process sharing it sees; answers how many. A store
     /// of the application's own without the indexes removes nothing here
     /// (the Shared Signals receiver still removes the sessions it tracked).
-    pub fn remove_sessions_of_subject(&self, sub: &str) -> usize {
+    /// An error (a store or key error) means some may remain.
+    pub fn remove_sessions_of_subject(&self, sub: &str) -> Result<usize, String> {
         self.store().remove_indexed("sub", sub)
     }
 
     /// Removes every cached session the provider's session `sid` covers, as
     /// `remove_sessions_of_subject` does.
-    pub fn remove_sessions_of_sid(&self, sid: &str) -> usize {
+    pub fn remove_sessions_of_sid(&self, sid: &str) -> Result<usize, String> {
         self.store().remove_indexed("sid", sid)
     }
 
     /// Removes the cached sessions of a person's provider session `sid` (and
     /// no session of anybody else carrying the same `sid`).
-    pub fn remove_sessions_of_subject_sid(&self, sub: &str, sid: &str) -> usize {
+    pub fn remove_sessions_of_subject_sid(&self, sub: &str, sid: &str) -> Result<usize, String> {
         self.store().remove_indexed("sub-sid", &format!("{sub}\n{sid}"))
     }
 
@@ -1391,14 +1401,22 @@ impl RelyingParty {
     pub fn complete_session(&self, query: &HashMap<String, String>, txn: &Transaction, session_id: &str) -> Result<Login, OidcError> {
         let mut login = self.complete(query, txn)?;
         login.session_id = if session_id.is_empty() { random_token() } else { session_id.to_string() };
-        self.write_session(&login.session_id, Some(login.clone()));
+        // Listed first, then written: a failure part-way leaves a listed
+        // session that does not exist (pruned later), never a stored session
+        // that a Shared Signals event could not find.
         let store = self.store();
         let key = Self::store_key(store.as_ref(), &login.session_id);
-        store.index_session("sub", &login.subject, &key);
-        store.index_session("sid", &login.sid, &key);
-        if !login.sid.is_empty() {
-            store.index_session("sub-sid", &format!("{}\n{}", login.subject, login.sid), &key);
+        let listed = store.index_session("sub", &login.subject, &key).and_then(|_| store.index_session("sid", &login.sid, &key)).and_then(|_| {
+            if login.sid.is_empty() {
+                Ok(())
+            } else {
+                store.index_session("sub-sid", &format!("{}\n{}", login.subject, login.sid), &key)
+            }
+        });
+        if let Err(e) = listed {
+            return Err(OidcError::new("session", format!("the session could not be recorded in the session store ({e}); it was not kept")));
         }
+        self.write_session(&login.session_id, Some(login.clone()));
         Ok(login)
     }
 

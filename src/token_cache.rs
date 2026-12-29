@@ -265,6 +265,11 @@ pub fn redact(value: &str) -> &'static str {
 /// answers whether it did; `None` means the store has no such operation, and
 /// the cache falls back to get, check, set (which a concurrent writer can
 /// interleave with; the built-in stores implement it).
+///
+/// Versions must be below 2^53 (so they survive JSON) and never reused for a
+/// slot. The `_until` forms carry a hint: the time (ms since the epoch) after
+/// which the entry is certainly expired, which a bounded store evicts first.
+/// A store may ignore it; the defaults do.
 pub trait CacheBackend: Send + Sync {
     fn get(&self, slot: &str) -> Option<(u64, String)>;
     fn put(&self, slot: &str, value: String);
@@ -272,7 +277,26 @@ pub trait CacheBackend: Send + Sync {
     fn compare_and_set(&self, _slot: &str, _expected: Option<u64>, _next: Option<String>) -> Option<bool> {
         None
     }
+    fn put_until(&self, slot: &str, value: String, _expires_at_ms: Option<u64>) {
+        self.put(slot, value)
+    }
+    fn compare_and_set_until(&self, slot: &str, expected: Option<u64>, next: Option<String>, _expires_at_ms: Option<u64>) -> Option<bool> {
+        self.compare_and_set(slot, expected, next)
+    }
 }
+
+/// An entry's key is not available now (an unknown `kid`, or a key provider
+/// that failed). The entry is kept; an operation that needed it did nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyUnavailable;
+
+impl fmt::Display for KeyUnavailable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the token cache's key for an entry is not available")
+    }
+}
+
+impl std::error::Error for KeyUnavailable {}
 
 /// What a `MemoryBackend` holds and has dropped, for a status page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -291,19 +315,24 @@ struct MemoryEntry {
     version: u64,
     written: Instant,
     seq: u64,
+    until: Option<u64>,
 }
 
 #[derive(Default)]
 struct MemoryInner {
     entries: HashMap<String, MemoryEntry>,
     order: BTreeMap<u64, String>,
+    // (expiry hint, seq) -> slot: at the bound, an entry already past its
+    // hint is evicted before any live one. Plaintext metadata only.
+    deadlines: BTreeMap<(u64, u64), String>,
     next_seq: u64,
     expired: u64,
     evicted: u64,
 }
 
-/// This process's memory, BOUNDED: at most `max_entries` (the oldest-written
-/// dropped to make room for a new slot), each kept `ttl_sec` after it was last
+/// This process's memory, BOUNDED: at most `max_entries` (to make room for a
+/// new slot, an entry past its expiry hint goes first, then the
+/// oldest-written; no entry is opened to choose), each kept `ttl_sec` after it was last
 /// written (0: until removed or evicted), with compare-and-set. Versions are
 /// unique for the life of the store, so a slot deleted and written again
 /// never matches a version read before.
@@ -351,8 +380,8 @@ impl MemoryBackend {
                 break;
             }
             let slot = slot.clone();
-            inner.order.remove(&seq);
-            inner.entries.remove(&slot);
+            Self::unlink(inner, &slot);
+            let _ = seq;
             dropped += 1;
         }
         inner.expired += dropped as u64;
@@ -400,36 +429,71 @@ impl MemoryBackend {
             Some(entry) if !self.expired(entry) => return Some((entry.version, entry.value.clone())),
             Some(entry) => entry.seq,
         };
-        inner.entries.remove(slot);
-        inner.order.remove(&seq);
+        let _ = seq;
+        Self::unlink(inner, slot);
         inner.expired += 1;
         None
     }
 
-    fn put_locked(&self, inner: &mut MemoryInner, slot: &str, value: String) {
-        if let Some(old) = inner.entries.remove(slot) {
-            inner.order.remove(&old.seq);
-        } else if inner.entries.len() >= self.max_entries {
+    /// Removes a slot and its metadata.
+    fn unlink(inner: &mut MemoryInner, slot: &str) -> bool {
+        let Some(old) = inner.entries.remove(slot) else {
+            return false;
+        };
+        inner.order.remove(&old.seq);
+        if let Some(until) = old.until {
+            inner.deadlines.remove(&(until, old.seq));
+        }
+        true
+    }
+
+    /// The slot the bound would evict next: one past its expiry hint, else
+    /// the oldest-written. Chosen from metadata; nothing is opened.
+    fn victim_locked(inner: &MemoryInner) -> Option<String> {
+        let now = wall_ms();
+        if let Some(((until, _), slot)) = inner.deadlines.first_key_value() {
+            if *until <= now {
+                return Some(slot.clone());
+            }
+        }
+        inner.order.first_key_value().map(|(_, slot)| slot.clone())
+    }
+
+    /// The slot that would be evicted next, for an index that removes an
+    /// entry itself (with what points at it) before the bound would.
+    pub fn next_victim(&self) -> Option<String> {
+        Self::victim_locked(&self.lock())
+    }
+
+    /// Whether a new slot would have to evict another.
+    pub fn is_full(&self) -> bool {
+        self.lock().entries.len() >= self.max_entries
+    }
+
+    fn put_locked(&self, inner: &mut MemoryInner, slot: &str, value: String, until: Option<u64>) {
+        if !Self::unlink(inner, slot) && inner.entries.len() >= self.max_entries {
             self.purge_locked(inner);
             while inner.entries.len() >= self.max_entries {
-                let Some((_, oldest)) = inner.order.pop_first() else {
+                let Some(victim) = Self::victim_locked(inner) else {
                     break;
                 };
-                inner.entries.remove(&oldest);
+                Self::unlink(inner, &victim);
                 inner.evicted += 1;
             }
         }
         let seq = inner.next_seq;
         inner.next_seq += 1;
-        let version = self.versions.fetch_add(1, Ordering::Relaxed);
+        // Below 2^53, so a version survives JSON; never reused.
+        let version = self.versions.fetch_add(1, Ordering::Relaxed) & MAX_JSON_SAFE;
         inner.order.insert(seq, slot.to_string());
-        inner.entries.insert(slot.to_string(), MemoryEntry { value, version, written: Instant::now(), seq });
+        if let Some(until) = until {
+            inner.deadlines.insert((until, seq), slot.to_string());
+        }
+        inner.entries.insert(slot.to_string(), MemoryEntry { value, version, written: Instant::now(), seq, until });
     }
 
     fn delete_locked(&self, inner: &mut MemoryInner, slot: &str) {
-        if let Some(old) = inner.entries.remove(slot) {
-            inner.order.remove(&old.seq);
-        }
+        Self::unlink(inner, slot);
     }
 }
 
@@ -446,8 +510,12 @@ impl CacheBackend for MemoryBackend {
     }
 
     fn put(&self, slot: &str, value: String) {
+        self.put_until(slot, value, None)
+    }
+
+    fn put_until(&self, slot: &str, value: String, expires_at_ms: Option<u64>) {
         let mut inner = self.lock();
-        self.put_locked(&mut inner, slot, value);
+        self.put_locked(&mut inner, slot, value, expires_at_ms);
     }
 
     fn delete(&self, slot: &str) {
@@ -456,13 +524,17 @@ impl CacheBackend for MemoryBackend {
     }
 
     fn compare_and_set(&self, slot: &str, expected: Option<u64>, next: Option<String>) -> Option<bool> {
+        self.compare_and_set_until(slot, expected, next, None)
+    }
+
+    fn compare_and_set_until(&self, slot: &str, expected: Option<u64>, next: Option<String>, expires_at_ms: Option<u64>) -> Option<bool> {
         let mut inner = self.lock();
         let current = self.get_locked(&mut inner, slot).map(|(version, _)| version);
         if current != expected {
             return Some(false);
         }
         match next {
-            Some(value) => self.put_locked(&mut inner, slot, value),
+            Some(value) => self.put_locked(&mut inner, slot, value, expires_at_ms),
             None => self.delete_locked(&mut inner, slot),
         }
         Some(true)
@@ -563,6 +635,12 @@ pub fn warn_once(flag: &AtomicBool, message: &str) {
 
 /// The plaintext header: format byte, createdAt, lastUsedAt, generation.
 const HEADER: usize = 1 + 8 + 8 + 16;
+/// 2^53 - 1: the largest integer every JSON reader keeps exactly.
+const MAX_JSON_SAFE: u64 = (1 << 53) - 1;
+/// An index member whose entry is missing is pruned only once it has been
+/// listed this long: an entry is listed BEFORE it is written, and a prune in
+/// between must not unlist it.
+const INDEX_PRUNE_GRACE_MS: u64 = 60_000;
 const INDEX_UPDATE_ROUNDS: usize = 100_000;
 static INDEX_UPDATE_WARNED: AtomicBool = AtomicBool::new(false);
 static KEY_PROVIDER_WARNED: AtomicBool = AtomicBool::new(false);
@@ -598,7 +676,8 @@ fn token(store_version: u64, generation: &[u8; 16]) -> u64 {
     let digest = hash.finalize();
     let mut out = [0u8; 8];
     out.copy_from_slice(&digest[..8]);
-    u64::from_be_bytes(out)
+    // Below 2^53, so it survives JSON (a caller may keep it in one).
+    u64::from_be_bytes(out) & MAX_JSON_SAFE
 }
 
 /// The sealed cache: a backend, the keys and the lifetimes, in one namespace.
@@ -716,46 +795,69 @@ impl SealedCache {
     /// A read more than a minute after the last recorded use writes
     /// `lastUsedAt` back by compare-and-set (a lost race changes nothing).
     pub fn read(&self, slot: &str) -> Option<Opened> {
+        self.read_inner(slot, true).unwrap_or(None)
+    }
+
+    /// `read`, telling an entry whose key is not available apart from none.
+    pub fn try_read(&self, slot: &str) -> Result<Option<Opened>, KeyUnavailable> {
         self.read_inner(slot, true)
+    }
+
+    /// `peek`, telling an entry whose key is not available apart from none.
+    pub fn try_peek(&self, slot: &str) -> Result<Option<Opened>, KeyUnavailable> {
+        self.read_inner(slot, false)
     }
 
     /// Reads a slot without checking the lifetimes or recording a use (an
     /// entry that does not open is still deleted): for a compare-and-set
     /// that must see the version as it is.
     pub fn peek(&self, slot: &str) -> Option<Opened> {
-        self.read_inner(slot, false)
+        self.read_inner(slot, false).unwrap_or(None)
     }
 
-    fn read_inner(&self, slot: &str, check_lifetimes: bool) -> Option<Opened> {
-        let (version, text) = self.backend.get(slot)?;
+    /// When an entry is certainly expired (the earlier of its absolute
+    /// lifetime and its idle timeout from `used`), as a hint for the store.
+    fn expires_at(&self, created: u64, used: u64) -> Option<u64> {
+        let idle = (self.lifetimes.idle_sec > 0).then(|| used.saturating_add(self.lifetimes.idle_sec.saturating_mul(1000)));
+        let absolute = (self.lifetimes.absolute_sec > 0).then(|| created.saturating_add(self.lifetimes.absolute_sec.saturating_mul(1000)));
+        match (idle, absolute) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    fn read_inner(&self, slot: &str, check_lifetimes: bool) -> Result<Option<Opened>, KeyUnavailable> {
+        let Some((version, text)) = self.backend.get(slot) else {
+            return Ok(None);
+        };
         let (created, used, generation, body) = match self.unseal(slot, &text) {
             Unsealed::Open { created, used, generation, body } => (created, used, generation, body),
-            Unsealed::KeyUnavailable => return None,
+            Unsealed::KeyUnavailable => return Err(KeyUnavailable),
             Unsealed::Bad => {
                 self.delete_version(slot, version);
-                return None;
+                return Ok(None);
             }
         };
         let opened = |store_version: u64, used: u64, body: Zeroizing<Vec<u8>>| Opened { version: token(store_version, &generation), store_version, generation, created_at_ms: created, last_used_at_ms: used, body };
         if !check_lifetimes {
-            return Some(opened(version, used, body));
+            return Ok(Some(opened(version, used, body)));
         }
         let now = (self.clock)();
         let idle = self.lifetimes.idle_sec.saturating_mul(1000);
         let absolute = self.lifetimes.absolute_sec.saturating_mul(1000);
         if (idle > 0 && now.saturating_sub(used) >= idle) || (absolute > 0 && now.saturating_sub(created) >= absolute) {
             self.delete_version(slot, version);
-            return None;
+            return Ok(None);
         }
         if now.saturating_sub(used) >= LAST_USED_WRITE_INTERVAL_MS {
             let next = self.seal(slot, &generation, created, now, &body);
-            if let Some(true) = self.backend.compare_and_set(slot, Some(version), Some(next)) {
+            if let Some(true) = self.backend.compare_and_set_until(slot, Some(version), Some(next), self.expires_at(created, now)) {
                 if let Some((new_version, _)) = self.backend.get(slot) {
-                    return Some(opened(new_version, now, body));
+                    return Ok(Some(opened(new_version, now, body)));
                 }
             }
         }
-        Some(opened(version, used, body))
+        Ok(Some(opened(version, used, body)))
     }
 
     /// Writes a slot unconditionally. `created_at_ms` `None` is now (a new entry).
@@ -763,8 +865,9 @@ impl SealedCache {
     /// `created_at_ms` `None` is now.
     pub fn write(&self, slot: &str, body: &[u8], created_at_ms: Option<u64>) {
         let now = (self.clock)();
-        let text = self.seal(slot, &random::<16>(), created_at_ms.unwrap_or(now), now, body);
-        self.backend.put(slot, text);
+        let created = created_at_ms.unwrap_or(now);
+        let text = self.seal(slot, &random::<16>(), created, now, body);
+        self.backend.put_until(slot, text, self.expires_at(created, now));
     }
 
     /// Compare-and-set: writes `body` (or with `None` deletes) only while the
@@ -778,49 +881,65 @@ impl SealedCache {
     /// even by a store whose versions start again at 1. A store without
     /// compare-and-set gets get, check, set.
     pub fn replace(&self, slot: &str, expected: Option<u64>, body: Option<&[u8]>, created_at_ms: Option<u64>) -> bool {
+        self.replace_with(slot, expected, body, created_at_ms, None).unwrap_or(false)
+    }
+
+    /// `replace`, telling a slot whose entry's key is not available (nothing
+    /// written, the entry kept) apart from a lost race.
+    pub fn try_replace(&self, slot: &str, expected: Option<u64>, body: Option<&[u8]>, created_at_ms: Option<u64>) -> Result<bool, KeyUnavailable> {
+        self.replace_with(slot, expected, body, created_at_ms, None)
+    }
+
+    // `until`: the store's expiry hint, `None` for the lifetimes' own.
+    fn replace_with(&self, slot: &str, expected: Option<u64>, body: Option<&[u8]>, created_at_ms: Option<u64>, until: Option<Option<u64>>) -> Result<bool, KeyUnavailable> {
         let now = (self.clock)();
         let (store_expected, generation) = match expected {
             None => {
                 if self.backend.get(slot).is_some() {
-                    return false;
+                    return Ok(false);
                 }
                 (None, *random::<16>())
             }
             Some(expected) => {
-                let Some(current) = self.peek(slot) else {
-                    return false;
+                let Some(current) = self.try_peek(slot)? else {
+                    return Ok(false);
                 };
                 if current.version != expected {
-                    return false;
+                    return Ok(false);
                 }
                 (Some(current.store_version), current.generation)
             }
         };
-        let next = body.map(|body| self.seal(slot, &generation, created_at_ms.unwrap_or(now), now, body));
-        if let Some(done) = self.backend.compare_and_set(slot, store_expected, next.clone()) {
-            return done;
+        let created = created_at_ms.unwrap_or(now);
+        let hint = until.unwrap_or_else(|| self.expires_at(created, now));
+        let next = body.map(|body| self.seal(slot, &generation, created, now, body));
+        if let Some(done) = self.backend.compare_and_set_until(slot, store_expected, next.clone(), hint) {
+            return Ok(done);
         }
         let current = self.backend.get(slot).map(|(version, _)| version);
         if current != store_expected {
-            return false;
+            return Ok(false);
         }
         match next {
-            Some(text) => self.backend.put(slot, text),
+            Some(text) => self.backend.put_until(slot, text, hint),
             None => self.backend.delete(slot),
         }
-        true
+        Ok(true)
     }
 
     pub fn remove(&self, slot: &str) {
         self.backend.delete(slot);
     }
 
-    fn index_members_raw(&self, index_slot: &str) -> (Option<u64>, Vec<String>) {
-        match self.read_inner(index_slot, false) {
-            None => (None, Vec::new()),
+    /// An index list: its version, and each member as (slot, listed at, the
+    /// member's own expiry hint). An index under a key that is not available
+    /// is `Err`: never read as empty and never overwritten.
+    fn index_members_raw(&self, index_slot: &str) -> Result<(Option<u64>, Vec<IndexMember>), KeyUnavailable> {
+        match self.try_peek(index_slot)? {
+            None => Ok((None, Vec::new())),
             Some(opened) => {
-                let list: Vec<String> = serde_json::from_slice(&opened.body).unwrap_or_default();
-                (Some(opened.version), list)
+                let list = members_from(&opened.body);
+                Ok((Some(opened.version), list))
             }
         }
     }
@@ -830,50 +949,86 @@ impl SealedCache {
     // lands. A small bound (32 at first) dropped members under contention on
     // a loaded machine; the cap now only guards against a store whose
     // compare-and-set never succeeds.
-    fn index_update<F: Fn(&mut Vec<String>)>(&self, index_slot: &str, change: F) {
+    fn index_update<F: Fn(&mut Vec<IndexMember>)>(&self, index_slot: &str, change: F) -> Result<(), KeyUnavailable> {
         for round in 0..INDEX_UPDATE_ROUNDS {
-            let (version, mut list) = self.index_members_raw(index_slot);
+            let (version, mut list) = self.index_members_raw(index_slot)?;
             change(&mut list);
-            let body = if list.is_empty() { None } else { Some(Zeroizing::new(serde_json::to_vec(&list).unwrap_or_default())) };
-            if self.replace(index_slot, version, body.as_ref().map(|b| &b[..]), None) {
-                return;
+            // The list outlives every member: its hint is the latest of
+            // theirs, and none if any member has none.
+            let hint = list.iter().try_fold(0u64, |latest, m| m.2.map(|until| latest.max(until)));
+            let body = if list.is_empty() { None } else { Some(Zeroizing::new(members_to(&list))) };
+            if self.replace_with(index_slot, version, body.as_ref().map(|b| &b[..]), None, Some(hint))? {
+                return Ok(());
             }
             if round % 8 == 7 {
                 std::thread::yield_now();
             }
         }
         warn_once(&INDEX_UPDATE_WARNED, "token cache: an index update gave up after repeated compare-and-set failures");
+        Ok(())
     }
 
-    /// Adds `member` (a slot) to the index at `index_slot`. Indexes are not
-    /// subject to the lifetimes; a member whose entry is gone is pruned when
-    /// the index is read.
-    pub fn index_add(&self, index_slot: &str, member: &str) {
+    /// Adds `member` (a slot of `members`) to the index at `index_slot`, with
+    /// the member's own expiry hint (`None`: none). List a member BEFORE
+    /// writing its entry: a member listed and not yet written is never
+    /// pruned (`INDEX_PRUNE_GRACE_MS`), and a failure in between leaves it
+    /// listed rather than stored and unlisted. A live member is never dropped
+    /// to bound the list; members whose entries are gone are.
+    pub fn index_add(&self, index_slot: &str, member: &str, until_ms: Option<u64>, members: &SealedCache) -> Result<(), KeyUnavailable> {
+        let now = (self.clock)();
         self.index_update(index_slot, |list| {
-            if !list.iter().any(|m| m == member) {
-                list.push(member.to_string());
-                while list.len() > MAX_INDEX_MEMBERS {
-                    list.remove(0);
-                }
+            if let Some(existing) = list.iter_mut().find(|m| m.0 == member) {
+                existing.1 = now;
+                existing.2 = until_ms;
+                return;
             }
-        });
+            list.push(IndexMember(member.to_string(), now, until_ms));
+            if list.len() > MAX_INDEX_MEMBERS {
+                list.retain(|m| m.0 == member || now.saturating_sub(m.1) < INDEX_PRUNE_GRACE_MS || members.backend.get(&m.0).is_some());
+            }
+        })
     }
 
-    pub fn index_remove(&self, index_slot: &str, member: &str) {
-        self.index_update(index_slot, |list| list.retain(|m| m != member));
+    pub fn index_remove(&self, index_slot: &str, member: &str) -> Result<(), KeyUnavailable> {
+        self.index_update(index_slot, |list| list.retain(|m| m.0 != member))
     }
 
     /// The members of an index whose entries still exist in `members` (the
-    /// cache the indexed entries are in, which may be this one).
-    pub fn index_members(&self, index_slot: &str, members: &SealedCache) -> Vec<String> {
-        let (_, list) = self.index_members_raw(index_slot);
-        let live: Vec<String> = list.iter().filter(|slot| members.backend.get(slot).is_some()).cloned().collect();
-        if live.len() != list.len() {
-            let gone: Vec<String> = list.into_iter().filter(|m| !live.contains(m)).collect();
-            self.index_update(index_slot, |members| members.retain(|m| !gone.contains(m)));
+    /// cache the indexed entries are in, which may be this one), and those
+    /// listed within `INDEX_PRUNE_GRACE_MS` (their entry may be on its way).
+    /// A member whose entry is gone is pruned once past the grace.
+    pub fn index_members(&self, index_slot: &str, members: &SealedCache) -> Result<Vec<String>, KeyUnavailable> {
+        let now = (self.clock)();
+        let (_, list) = self.index_members_raw(index_slot)?;
+        let mut live = Vec::new();
+        let mut gone = Vec::new();
+        for m in list {
+            if members.backend.get(&m.0).is_some() {
+                live.push(m.0);
+            } else if now.saturating_sub(m.1) >= INDEX_PRUNE_GRACE_MS {
+                gone.push(m.0);
+            }
         }
-        live
+        if !gone.is_empty() {
+            self.index_update(index_slot, |list| list.retain(|m| !gone.contains(&m.0) || members.backend.get(&m.0).is_some()))?;
+        }
+        Ok(live)
     }
+}
+
+/// One member of an index list: (slot, listed at ms, the member's expiry hint).
+#[derive(Clone)]
+struct IndexMember(String, u64, Option<u64>);
+
+fn members_from(body: &[u8]) -> Vec<IndexMember> {
+    let Ok(Value::Array(items)) = serde_json::from_slice::<Value>(body) else {
+        return Vec::new();
+    };
+    items.iter().filter_map(|item| Some(IndexMember(item.get(0)?.as_str()?.to_string(), item.get(1)?.as_u64()?, item.get(2).and_then(Value::as_u64)))).collect()
+}
+
+fn members_to(list: &[IndexMember]) -> Vec<u8> {
+    Value::Array(list.iter().map(|m| json!([m.0, m.1, m.2])).collect()).to_string().into_bytes()
 }
 
 /// A sealed, bounded, in-process index of records (JSON) by id, with facets
@@ -898,7 +1053,10 @@ impl SealedIndex {
     pub fn new(namespace: &str, max_entries: usize) -> Self {
         let keys: Arc<dyn CacheKeyProvider> = Arc::new(MemoryKeyProvider::new());
         let records = Arc::new(MemoryBackend::new(max_entries, 0));
-        let facet_store = Arc::new(MemoryBackend::new(max_entries.max(1).saturating_mul(4), 0));
+        // Not bounded by eviction: a facet list is removed with the last
+        // record it names (`put` makes room by `take`, which unlists), so the
+        // bound never drops a live record's facet.
+        let facet_store = Arc::new(MemoryBackend::new(usize::MAX, 0));
         let off = Lifetimes { idle_sec: 0, absolute_sec: 0 };
         Self {
             records: records.clone(),
@@ -925,19 +1083,37 @@ impl SealedIndex {
 
     /// Adds or replaces the record under `id`, findable by each non-empty facet.
     pub fn put(&self, id: &str, record: &Value, facets: &[(&str, &str)]) {
+        self.put_until(id, record, facets, None)
+    }
+
+    /// `put` with the record's expiry (ms since the epoch): at the bound a
+    /// record past its expiry is removed first, then the oldest-written. The
+    /// record is listed under its facets before it is written.
+    pub fn put_until(&self, id: &str, record: &Value, facets: &[(&str, &str)], expires_at_ms: Option<u64>) {
         let slot = self.sealed.slot("record", id);
         let wanted: Vec<(String, String)> = facets.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        if let Some((_, old)) = self.open(&slot) {
-            for (kind, value) in Self::facets_of(&old) {
-                if !wanted.contains(&(kind.clone(), value.clone())) {
-                    self.facets.index_remove(&self.facet_slot(&kind, &value), &slot);
-                }
+        let old = self.open(&slot);
+        if old.is_none() {
+            // Make room the way the bound would, but unlisting what goes.
+            let mut rounds = 0;
+            while self.records.is_full() && rounds < 16 {
+                rounds += 1;
+                let Some(victim) = self.records.next_victim() else { break };
+                self.take_slot(&victim);
             }
         }
-        let body = Zeroizing::new(serde_json::to_vec(&json!({"r": record, "f": wanted})).unwrap_or_default());
-        self.sealed.write(&slot, &body, None);
         for (kind, value) in &wanted {
-            self.facets.index_add(&self.facet_slot(kind, value), &slot);
+            let _ = self.facets.index_add(&self.facet_slot(kind, value), &slot, expires_at_ms, &self.sealed);
+        }
+        let body = Zeroizing::new(serde_json::to_vec(&json!({"r": record, "f": wanted})).unwrap_or_default());
+        let now = wall_ms();
+        self.sealed.backend.put_until(&slot, self.sealed.seal(&slot, &random::<16>(), now, now, &body), expires_at_ms);
+        if let Some((_, old)) = old {
+            for (kind, value) in Self::facets_of(&old) {
+                if !wanted.contains(&(kind.clone(), value.clone())) {
+                    let _ = self.facets.index_remove(&self.facet_slot(&kind, &value), &slot);
+                }
+            }
         }
     }
 
@@ -953,12 +1129,19 @@ impl SealedIndex {
     /// Removes the record under `id` and answers it; of concurrent takers
     /// exactly one gets it.
     pub fn take(&self, id: &str) -> Option<Value> {
-        let slot = self.sealed.slot("record", id);
+        self.take_slot(&self.sealed.slot("record", id))
+    }
+
+    fn take_slot(&self, slot: &str) -> Option<Value> {
         loop {
-            let (version, entry) = self.open(&slot)?;
-            if self.sealed.replace(&slot, Some(version), None, None) {
+            let Some((version, entry)) = self.open(slot) else {
+                // Gone, or no longer opens: drop whatever is left.
+                self.records.delete(slot);
+                return None;
+            };
+            if self.sealed.replace(slot, Some(version), None, None) {
                 for (kind, value) in Self::facets_of(&entry) {
-                    self.facets.index_remove(&self.facet_slot(&kind, &value), &slot);
+                    let _ = self.facets.index_remove(&self.facet_slot(&kind, &value), slot);
                 }
                 return entry.get("r").cloned();
             }
@@ -975,7 +1158,8 @@ impl SealedIndex {
             return Vec::new();
         }
         let facet = self.facet_slot(kind, value);
-        self.facets.index_members(&facet, &self.sealed).iter().filter_map(|slot| self.open(slot)).filter_map(|(_, entry)| entry.get("r").cloned()).collect()
+        // The index key is this process's own, so the list always opens.
+        self.facets.index_members(&facet, &self.sealed).unwrap_or_default().iter().filter_map(|slot| self.open(slot)).filter_map(|(_, entry)| entry.get("r").cloned()).collect()
     }
 
     /// Every record, oldest-written first.
@@ -1242,6 +1426,113 @@ mod tests {
     }
 
     #[test]
+    fn an_index_under_an_unavailable_key_is_never_read_as_empty_or_overwritten() {
+        let backend = Arc::new(MemoryBackend::default());
+        let keys = Arc::new(FlakyKeys { inner: MemoryKeyProvider::new(), down: AtomicBool::new(false), lookups: AtomicU64::new(0) });
+        let c = cache(backend.clone(), keys.clone());
+        let index = c.slot("sub", "alice");
+        let member = c.slot("session", "a1");
+        c.index_add(&index, &member, None, &c).unwrap();
+        c.write(&member, b"x", None);
+        let before = backend.raw(&index).unwrap();
+        keys.down.store(true, Ordering::SeqCst);
+        assert_eq!(c.index_members(&index, &c), Err(KeyUnavailable));
+        assert_eq!(c.index_add(&index, &c.slot("session", "a2"), None, &c), Err(KeyUnavailable));
+        assert_eq!(c.index_remove(&index, &member), Err(KeyUnavailable));
+        assert_eq!(backend.raw(&index).unwrap(), before, "the list is untouched");
+        keys.down.store(false, Ordering::SeqCst);
+        assert_eq!(c.index_members(&index, &c).unwrap(), vec![member]);
+    }
+
+    #[test]
+    fn a_member_is_listed_before_it_is_written_and_never_pruned_in_between() {
+        let now = Arc::new(AtomicU64::new(1_000_000));
+        let clock = {
+            let now = now.clone();
+            Arc::new(move || now.load(Ordering::SeqCst))
+        };
+        let c = SealedCache::new("t", Arc::new(MemoryBackend::default()), Arc::new(MemoryKeyProvider::new()), Lifetimes::default()).with_clock(clock);
+        let index = c.slot("sub", "alice");
+        let member = c.slot("session", "a1");
+        c.index_add(&index, &member, None, &c).unwrap();
+        assert!(c.index_members(&index, &c).unwrap().is_empty(), "not answered before it exists");
+        now.fetch_add(INDEX_PRUNE_GRACE_MS - 1, Ordering::SeqCst);
+        assert!(c.index_members(&index, &c).unwrap().is_empty());
+        c.write(&member, b"x", None);
+        assert_eq!(c.index_members(&index, &c).unwrap(), vec![member.clone()], "a prune in between did not unlist it");
+        c.remove(&member);
+        now.fetch_add(1, Ordering::SeqCst);
+        c.index_members(&index, &c).unwrap();
+        assert!(c.backend().get(&index).is_none(), "past the grace a member whose entry is gone is pruned");
+    }
+
+    #[test]
+    fn at_the_bound_an_expired_entry_goes_before_any_live_one() {
+        let backend = MemoryBackend::new(3, 0);
+        let now = wall_ms();
+        backend.put_until("live-old", "a".into(), Some(now + 3_600_000));
+        backend.put_until("expired", "b".into(), Some(now - 1));
+        backend.put_until("live", "c".into(), None);
+        backend.put_until("new", "d".into(), None);
+        assert!(backend.raw("expired").is_none());
+        assert!(backend.raw("live-old").is_some(), "the oldest live entry stays while an expired one is there");
+        backend.put("newer", "e".into());
+        assert!(backend.raw("live-old").is_none(), "then the oldest-written");
+        assert_eq!(backend.stats().evicted, 2);
+    }
+
+    #[test]
+    fn a_sealed_index_at_its_bound_unlists_what_it_removes() {
+        let index = SealedIndex::new("t", 2);
+        let now = wall_ms();
+        index.put_until("s1", &json!({"id": "s1"}), &[("person", "alice")], Some(now + 3_600_000));
+        index.put_until("s2", &json!({"id": "s2"}), &[("person", "bob")], Some(now - 1));
+        index.put_until("s3", &json!({"id": "s3"}), &[("person", "carol")], None);
+        assert!(index.get("s2").is_none(), "the expired record went first");
+        assert!(index.find("person", "bob").is_empty());
+        assert_eq!(index.find("person", "alice").len(), 1, "a live record's facet is kept");
+        assert_eq!(index.facets.backend().get(&index.facet_slot("person", "bob")), None, "and the removed one's list is gone");
+    }
+
+    #[test]
+    fn versions_are_json_safe_and_never_reused() {
+        let backend = Arc::new(MemoryBackend::default());
+        let c = cache(backend, Arc::new(MemoryKeyProvider::new()));
+        let slot = c.slot("session", "x");
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..200 {
+            c.write(&slot, b"x", None);
+            let v = c.read(&slot).unwrap().version;
+            assert!(v < (1u64 << 53));
+            assert!(seen.insert(v), "a version came back");
+            c.remove(&slot);
+        }
+    }
+
+    #[test]
+    fn a_non_canonical_envelope_is_rejected_and_deleted() {
+        let backend = Arc::new(MemoryBackend::default());
+        let c = cache(backend.clone(), Arc::new(MemoryKeyProvider::new()));
+        let slot = c.slot("session", "x");
+        c.write(&slot, b"body", None);
+        let mut envelope: Value = serde_json::from_str(&backend.raw(&slot).unwrap()).unwrap();
+        let nonce = envelope["nonce"].as_str().unwrap().to_string();
+        // 12 bytes are 16 characters with no padding; a padded or
+        // trailing-bit variant of the same bytes is not base64url.
+        envelope["nonce"] = json!(format!("{nonce}=="));
+        CacheBackend::put(&*backend, &slot, envelope.to_string());
+        assert!(c.read(&slot).is_none());
+        assert!(backend.raw(&slot).is_none());
+        let mut ct = envelope["ct"].as_str().unwrap().to_string();
+        ct.push('A');
+        envelope["nonce"] = json!(nonce);
+        envelope["ct"] = json!(ct);
+        c.write(&slot, b"body", None);
+        CacheBackend::put(&*backend, &slot, envelope.to_string());
+        assert!(c.read(&slot).is_none(), "a length no encoder writes");
+    }
+
+    #[test]
     fn static_keys_rotate_and_two_processes_share_them() {
         let backend = Arc::new(MemoryBackend::default());
         let index = [7u8; 32];
@@ -1351,7 +1642,7 @@ mod tests {
                     for i in 0..25 {
                         let member = c.slot("session", &format!("{t}-{i}"));
                         c.write(&member, b"x", None);
-                        c.index_add(&index, &member);
+                        c.index_add(&index, &member, None, &c).unwrap();
                     }
                 })
             })
@@ -1359,10 +1650,10 @@ mod tests {
         for h in handles {
             h.join().unwrap();
         }
-        assert_eq!(c.index_members(&index, &c).len(), 200);
+        assert_eq!(c.index_members(&index, &c).unwrap().len(), 200);
         let gone = c.slot("session", "0-0");
         c.remove(&gone);
-        assert_eq!(c.index_members(&index, &c).len(), 199, "a member whose entry is gone is pruned");
+        assert_eq!(c.index_members(&index, &c).unwrap().len(), 199, "a member whose entry is gone is pruned");
     }
 
     #[test]
