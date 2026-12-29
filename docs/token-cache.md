@@ -36,14 +36,14 @@ Every entry the library's stores hold is an envelope:
 
 The cipher is RustCrypto's `aes-gcm`, with a fresh random nonce for every write. The additional authenticated data is the UTF-8 of `iya-token-cache/v1`, the store namespace (`oidc-caep-risc/session`), the hashed slot key and the `kid`, each prefixed with its 4-byte big-endian length. An envelope copied to another slot or another namespace does not open. The plaintext carries `createdAt` and `lastUsedAt` with the sign-in.
 
-An entry that does not decrypt or authenticate is treated as no session, and it is deleted. That covers a legacy plaintext entry, another key and a tampered envelope. The user signs in again, and the application has no error to handle.
+An entry that is malformed or fails authentication is treated as no session, and it is deleted. That covers a legacy plaintext entry and a tampered or moved envelope. The user signs in again, and the application has no error to handle. An entry whose key is not available is also treated as no session, but it is **kept**. That covers a `kid` this process does not know yet during a rolling rotation, and a key provider that returns an error, such as a KMS outage. The entry can be read again once the key is available.
 
 ## Key providers
 
 ```rust
 pub trait CacheKeyProvider: Send + Sync {
     fn current(&self) -> (String, CacheKey);        // writes use this key
-    fn by_id(&self, kid: &str) -> Option<CacheKey>; // reads use the entry's key
+    fn by_id(&self, kid: &str) -> Result<Option<CacheKey>, String>; // reads use the entry's key; Ok(None) unknown, Err unavailable
     fn index_key(&self) -> CacheKey;                // slot hashes; never rotate it
 }
 ```
@@ -68,7 +68,7 @@ let store = EncryptedSessionStore::new(Arc::new(MyRedis::new()), Arc::new(Static
 rp.set_session_store(Arc::new(store));
 ```
 
-`compare_and_set` writes only while the slot's version is `expected` (`None` means only while the slot is empty). Without it, the cache falls back to get, check, set, which a concurrent writer can interleave with. `MemoryBackend` implements it, and its versions are never reused.
+`compare_and_set` writes only while the slot's version is `expected` (`None` means only while the slot is empty). Without it, the cache falls back to get, check, set, which a concurrent writer can interleave with. `MemoryBackend` implements it, and its versions are never reused. Your store's versions may start again at 1 after a delete. Each entry also carries a random generation, drawn when the entry is created and kept by every rewrite, and the version the cache reports combines the two. So a refresh that read a session that was then revoked and signed in again cannot overwrite the new session. At capacity `MemoryBackend` drops the oldest entry from plaintext, identifier-free metadata (the write order), without opening any entry.
 
 **An application `SessionStore` without a key keeps working.** A store of your own that implements only `get`, `set` and `remove` behaves as before with two differences. It is handed `token_cache::sha256_slot(...)` of each session id (`RelyingParty::session_store_key`), never the id itself. The relying party also writes one warning on standard error, naming `EncryptedSessionStore`. Its entries are not encrypted.
 

@@ -833,13 +833,33 @@ fn two_processes_share_an_encrypted_store() {
     }
     two.remove_session("shared-1");
     assert!(one.session("shared-1").is_none(), "a sign-out in one process is seen by the other");
-    // A process with another key reads nothing, and the entry is dropped.
+    // A process with another key (a rolling rotation not yet reached) reads
+    // nothing and deletes nothing.
     sign_in(&one, "shared-user", "shared-2");
     let stranger = relying_party(op);
     let other = Arc::new(StaticKeyProvider::new(&[0x11; 32], &[("k9", &[0x99; 32])]).unwrap());
-    stranger.set_session_store(Arc::new(EncryptedSessionStore::new(backend.clone(), other, Lifetimes::default())));
+    let theirs = EncryptedSessionStore::new(backend.clone(), other, Lifetimes::default());
+    let their_slot = theirs.slot("shared-2");
+    stranger.set_session_store(Arc::new(theirs));
+    let ours = EncryptedSessionStore::new(backend.clone(), shared_keys(), Lifetimes::default()).slot("shared-2");
+    crate::token_cache::CacheBackend::put(&*backend, &their_slot, backend.raw(&ours).unwrap());
     assert!(stranger.session("shared-2").is_none());
-    assert!(one.session("shared-2").is_none(), "an entry that does not open is deleted");
+    assert!(backend.raw(&their_slot).is_some(), "an entry under an unknown kid is kept");
+    assert!(one.session("shared-2").is_some(), "and the process with the key still reads its own");
+}
+
+#[test]
+fn two_clients_sharing_one_memory_store_read_each_others_sessions() {
+    let op = start_provider();
+    let store = Arc::new(MemorySessionStore::new(100, 0));
+    let one = relying_party(op);
+    let two = relying_party(op);
+    one.set_session_store(store.clone());
+    two.set_session_store(store.clone());
+    let login = sign_in(&one, "memory-user", "memory-1");
+    assert_eq!(two.session("memory-1").map(|l| l.access_token), Some(login.access_token), "the store's key belongs to the store");
+    two.remove_session("memory-1");
+    assert!(one.session("memory-1").is_none());
 }
 
 #[test]

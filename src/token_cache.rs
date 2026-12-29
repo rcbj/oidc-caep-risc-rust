@@ -17,8 +17,16 @@
 //!   (base64url), or SHA-256 for a store the library cannot encrypt.
 //! - Each entry carries `createdAt` and `lastUsedAt`, checked at every read
 //!   against `idle` and `absolute` (0 turns one off). An expired entry, and one
-//!   that does not decrypt or authenticate, is deleted and answered as absent.
-//!   `lastUsedAt` is written back at most once a minute, by compare-and-set.
+//!   that is malformed or fails authentication, is deleted and answered as
+//!   absent. An entry whose key is not available (an unknown `kid` during a
+//!   rolling rotation, or a key provider that failed, such as a KMS outage) is
+//!   a miss and is KEPT. `lastUsedAt` is written back at most once a minute,
+//!   by compare-and-set.
+//! - Each entry carries a random generation, drawn when it is created and kept
+//!   by every rewrite. The version a read answers is derived from the store's
+//!   version AND that generation, so a compare-and-set against an entry that
+//!   was deleted and created again fails even in a store whose versions start
+//!   again at 1.
 //! - No timers: the checks are at the read, the size bound at the insert.
 //! - Keys and plaintexts are `Zeroizing`, so they are wiped when dropped.
 //!
@@ -71,9 +79,13 @@ pub type CacheKey = Zeroizing<[u8; 32]>;
 ///
 /// An application with a KMS implements this trait over it; this crate never
 /// depends on a KMS or store SDK.
+///
+/// `by_id` answers `Ok(None)` for a `kid` it does not know and `Err` when it
+/// cannot answer now (a KMS outage). Neither deletes the entry: it is a miss,
+/// and the entry is readable again once the key is.
 pub trait CacheKeyProvider: Send + Sync {
     fn current(&self) -> (String, CacheKey);
-    fn by_id(&self, kid: &str) -> Option<CacheKey>;
+    fn by_id(&self, kid: &str) -> Result<Option<CacheKey>, String>;
     fn index_key(&self) -> CacheKey;
 }
 
@@ -120,8 +132,8 @@ impl CacheKeyProvider for MemoryKeyProvider {
         (self.kid.clone(), self.key.clone())
     }
 
-    fn by_id(&self, kid: &str) -> Option<CacheKey> {
-        (kid == self.kid).then(|| self.key.clone())
+    fn by_id(&self, kid: &str) -> Result<Option<CacheKey>, String> {
+        Ok((kid == self.kid).then(|| self.key.clone()))
     }
 
     fn index_key(&self) -> CacheKey {
@@ -207,8 +219,8 @@ impl CacheKeyProvider for StaticKeyProvider {
         (self.current.clone(), self.keys[&self.current].clone())
     }
 
-    fn by_id(&self, kid: &str) -> Option<CacheKey> {
-        self.keys.get(kid).cloned()
+    fn by_id(&self, kid: &str) -> Result<Option<CacheKey>, String> {
+        Ok(self.keys.get(kid).cloned())
     }
 
     fn index_key(&self) -> CacheKey {
@@ -326,14 +338,25 @@ impl MemoryBackend {
         self.purge_locked(&mut inner)
     }
 
+    // `order` is by write, and the time to live runs from the write, so the
+    // expired entries are the oldest ones: this pops from the front and stops
+    // at the first live entry, touching nothing else (no scan, no decryption).
     fn purge_locked(&self, inner: &mut MemoryInner) -> usize {
-        let stale: Vec<(u64, String)> = inner.entries.iter().filter(|(_, e)| self.expired(e)).map(|(k, e)| (e.seq, k.clone())).collect();
-        for (seq, key) in &stale {
-            inner.entries.remove(key);
-            inner.order.remove(seq);
+        let mut dropped = 0;
+        loop {
+            let Some((&seq, slot)) = inner.order.first_key_value() else {
+                break;
+            };
+            if !inner.entries.get(slot).is_some_and(|e| self.expired(e)) {
+                break;
+            }
+            let slot = slot.clone();
+            inner.order.remove(&seq);
+            inner.entries.remove(&slot);
+            dropped += 1;
         }
-        inner.expired += stale.len() as u64;
-        stale.len()
+        inner.expired += dropped as u64;
+        dropped
     }
 
     /// How many entries are held (expired ones not yet dropped included).
@@ -461,9 +484,12 @@ impl Default for Lifetimes {
     }
 }
 
-/// An entry read back: its store version, when it was created and its plaintext.
+/// An entry read back: its version (the store's version and the entry's
+/// generation together), when it was created and used, and its plaintext.
 pub struct Opened {
     pub version: u64,
+    store_version: u64,
+    generation: [u8; 16],
     pub created_at_ms: u64,
     pub last_used_at_ms: u64,
     pub body: Zeroizing<Vec<u8>>,
@@ -535,6 +561,46 @@ pub fn warn_once(flag: &AtomicBool, message: &str) {
     }
 }
 
+/// The plaintext header: format byte, createdAt, lastUsedAt, generation.
+const HEADER: usize = 1 + 8 + 8 + 16;
+const INDEX_UPDATE_ROUNDS: usize = 100_000;
+static INDEX_UPDATE_WARNED: AtomicBool = AtomicBool::new(false);
+static KEY_PROVIDER_WARNED: AtomicBool = AtomicBool::new(false);
+
+enum Unsealed {
+    Open { created: u64, used: u64, generation: [u8; 16], body: Zeroizing<Vec<u8>> },
+    /// No key for its `kid` now: a miss, and the entry is kept.
+    KeyUnavailable,
+    /// Malformed, or failed authentication: deleted.
+    Bad,
+}
+
+fn envelope_parts(text: &str) -> Option<(String, Vec<u8>, Vec<u8>)> {
+    let envelope: Value = serde_json::from_str(text).ok()?;
+    if envelope.get("v").and_then(Value::as_u64) != Some(1) {
+        return None;
+    }
+    let kid = envelope.get("kid")?.as_str()?.to_string();
+    let nonce = URL_SAFE_NO_PAD.decode(envelope.get("nonce")?.as_str()?).ok()?;
+    let ct = URL_SAFE_NO_PAD.decode(envelope.get("ct")?.as_str()?).ok()?;
+    if nonce.len() != 12 {
+        return None;
+    }
+    Some((kid, nonce, ct))
+}
+
+/// The version a caller sees: the store's version and the entry's generation
+/// together, so neither alone can match an entry that was created again.
+fn token(store_version: u64, generation: &[u8; 16]) -> u64 {
+    let mut hash = Sha256::new();
+    hash.update(store_version.to_be_bytes());
+    hash.update(generation);
+    let digest = hash.finalize();
+    let mut out = [0u8; 8];
+    out.copy_from_slice(&digest[..8]);
+    u64::from_be_bytes(out)
+}
+
 /// The sealed cache: a backend, the keys and the lifetimes, in one namespace.
 pub struct SealedCache {
     namespace: String,
@@ -584,13 +650,14 @@ impl SealedCache {
         hmac_slot(&self.keys.index_key(), &self.namespace, kind, id)
     }
 
-    fn seal(&self, slot: &str, created_at_ms: u64, last_used_at_ms: u64, body: &[u8]) -> String {
+    fn seal(&self, slot: &str, generation: &[u8; 16], created_at_ms: u64, last_used_at_ms: u64, body: &[u8]) -> String {
         let (kid, key) = self.keys.current();
         let nonce_bytes = random::<12>();
-        let mut plain = Zeroizing::new(Vec::with_capacity(17 + body.len()));
+        let mut plain = Zeroizing::new(Vec::with_capacity(HEADER + body.len()));
         plain.push(1u8);
         plain.extend_from_slice(&created_at_ms.to_be_bytes());
         plain.extend_from_slice(&last_used_at_ms.to_be_bytes());
+        plain.extend_from_slice(generation);
         plain.extend_from_slice(body);
         let cipher = Aes256Gcm::new_from_slice(&key[..]).expect("a 32-byte key");
         let nonce = aes_gcm::Nonce::try_from(&nonce_bytes[..]).expect("a 12-byte nonce");
@@ -599,28 +666,41 @@ impl SealedCache {
         json!({"v": 1, "kid": kid, "nonce": URL_SAFE_NO_PAD.encode(&nonce_bytes[..]), "ct": URL_SAFE_NO_PAD.encode(ct)}).to_string()
     }
 
-    fn unseal(&self, slot: &str, text: &str) -> Option<(u64, u64, Zeroizing<Vec<u8>>)> {
-        let envelope: Value = serde_json::from_str(text).ok()?;
-        if envelope.get("v").and_then(Value::as_u64) != Some(1) {
-            return None;
+    fn unseal(&self, slot: &str, text: &str) -> Unsealed {
+        let Some((kid, nonce, ct)) = envelope_parts(text) else {
+            return Unsealed::Bad;
+        };
+        let key = match self.keys.by_id(&kid) {
+            Ok(Some(key)) => key,
+            // An unknown kid (a rolling rotation) or a provider that cannot
+            // answer now (a KMS outage): a miss, and the entry stays.
+            Ok(None) => return Unsealed::KeyUnavailable,
+            Err(e) => {
+                warn_once(&KEY_PROVIDER_WARNED, &format!("token cache: the key provider failed ({e}); entries it could not open were kept"));
+                return Unsealed::KeyUnavailable;
+            }
+        };
+        let Ok(cipher) = Aes256Gcm::new_from_slice(&key[..]) else {
+            return Unsealed::KeyUnavailable;
+        };
+        let Ok(nonce) = aes_gcm::Nonce::try_from(&nonce[..]) else {
+            return Unsealed::Bad;
+        };
+        let aad = aad(&self.namespace, slot, &kid);
+        let Ok(plain) = cipher.decrypt(&nonce, Payload { msg: &ct, aad: &aad }) else {
+            return Unsealed::Bad;
+        };
+        let plain = Zeroizing::new(plain);
+        if plain.len() < HEADER || plain[0] != 1 {
+            return Unsealed::Bad;
         }
-        let kid = envelope.get("kid")?.as_str()?;
-        let nonce = URL_SAFE_NO_PAD.decode(envelope.get("nonce")?.as_str()?).ok()?;
-        let ct = URL_SAFE_NO_PAD.decode(envelope.get("ct")?.as_str()?).ok()?;
-        if nonce.len() != 12 {
-            return None;
-        }
-        let key = self.keys.by_id(kid)?;
-        let cipher = Aes256Gcm::new_from_slice(&key[..]).ok()?;
-        let nonce = aes_gcm::Nonce::try_from(&nonce[..]).ok()?;
-        let aad = aad(&self.namespace, slot, kid);
-        let plain = Zeroizing::new(cipher.decrypt(&nonce, Payload { msg: &ct, aad: &aad }).ok()?);
-        if plain.len() < 17 || plain[0] != 1 {
-            return None;
-        }
-        let created = u64::from_be_bytes(plain[1..9].try_into().ok()?);
-        let used = u64::from_be_bytes(plain[9..17].try_into().ok()?);
-        Some((created, used, Zeroizing::new(plain[17..].to_vec())))
+        let mut created = [0u8; 8];
+        created.copy_from_slice(&plain[1..9]);
+        let mut used = [0u8; 8];
+        used.copy_from_slice(&plain[9..17]);
+        let mut generation = [0u8; 16];
+        generation.copy_from_slice(&plain[17..HEADER]);
+        Unsealed::Open { created: u64::from_be_bytes(created), used: u64::from_be_bytes(used), generation, body: Zeroizing::new(plain[HEADER..].to_vec()) }
     }
 
     fn delete_version(&self, slot: &str, version: u64) {
@@ -629,8 +709,10 @@ impl SealedCache {
         }
     }
 
-    /// Reads a slot: absent, undecryptable (a legacy plaintext entry, another
-    /// key, a moved envelope) or expired is `None`, and such an entry is deleted.
+    /// Reads a slot: absent, malformed or failing authentication (a legacy
+    /// plaintext entry, a moved or altered envelope) or expired is `None`, and
+    /// such an entry is deleted. An entry whose key is not available now (an
+    /// unknown `kid`, a key provider that failed) is `None` and is kept.
     /// A read more than a minute after the last recorded use writes
     /// `lastUsedAt` back by compare-and-set (a lost race changes nothing).
     pub fn read(&self, slot: &str) -> Option<Opened> {
@@ -646,12 +728,17 @@ impl SealedCache {
 
     fn read_inner(&self, slot: &str, check_lifetimes: bool) -> Option<Opened> {
         let (version, text) = self.backend.get(slot)?;
-        let Some((created, used, body)) = self.unseal(slot, &text) else {
-            self.delete_version(slot, version);
-            return None;
+        let (created, used, generation, body) = match self.unseal(slot, &text) {
+            Unsealed::Open { created, used, generation, body } => (created, used, generation, body),
+            Unsealed::KeyUnavailable => return None,
+            Unsealed::Bad => {
+                self.delete_version(slot, version);
+                return None;
+            }
         };
+        let opened = |store_version: u64, used: u64, body: Zeroizing<Vec<u8>>| Opened { version: token(store_version, &generation), store_version, generation, created_at_ms: created, last_used_at_ms: used, body };
         if !check_lifetimes {
-            return Some(Opened { version, created_at_ms: created, last_used_at_ms: used, body });
+            return Some(opened(version, used, body));
         }
         let now = (self.clock)();
         let idle = self.lifetimes.idle_sec.saturating_mul(1000);
@@ -661,34 +748,60 @@ impl SealedCache {
             return None;
         }
         if now.saturating_sub(used) >= LAST_USED_WRITE_INTERVAL_MS {
-            let next = self.seal(slot, created, now, &body);
+            let next = self.seal(slot, &generation, created, now, &body);
             if let Some(true) = self.backend.compare_and_set(slot, Some(version), Some(next)) {
                 if let Some((new_version, _)) = self.backend.get(slot) {
-                    return Some(Opened { version: new_version, created_at_ms: created, last_used_at_ms: now, body });
+                    return Some(opened(new_version, now, body));
                 }
             }
         }
-        Some(Opened { version, created_at_ms: created, last_used_at_ms: used, body })
+        Some(opened(version, used, body))
     }
 
     /// Writes a slot unconditionally. `created_at_ms` `None` is now (a new entry).
+    /// Writes a slot unconditionally, as a new entry (a new generation).
+    /// `created_at_ms` `None` is now.
     pub fn write(&self, slot: &str, body: &[u8], created_at_ms: Option<u64>) {
         let now = (self.clock)();
-        let text = self.seal(slot, created_at_ms.unwrap_or(now), now, body);
+        let text = self.seal(slot, &random::<16>(), created_at_ms.unwrap_or(now), now, body);
         self.backend.put(slot, text);
     }
 
     /// Compare-and-set: writes `body` (or with `None` deletes) only while the
-    /// slot's version is still `expected` (`None`: only while it is empty).
-    /// A store without the operation gets get, check, set.
+    /// slot still holds the entry `expected` was read from (`Opened::version`,
+    /// the store's version and the entry's generation), or with `None` only
+    /// while the slot is empty. A rewrite keeps the entry's generation.
+    ///
+    /// The generation is checked against the entry as it is now and the
+    /// store's own compare-and-set is then made on its version, so an entry
+    /// deleted and created again between the read and the write is refused
+    /// even by a store whose versions start again at 1. A store without
+    /// compare-and-set gets get, check, set.
     pub fn replace(&self, slot: &str, expected: Option<u64>, body: Option<&[u8]>, created_at_ms: Option<u64>) -> bool {
         let now = (self.clock)();
-        let next = body.map(|body| self.seal(slot, created_at_ms.unwrap_or(now), now, body));
-        if let Some(done) = self.backend.compare_and_set(slot, expected, next.clone()) {
+        let (store_expected, generation) = match expected {
+            None => {
+                if self.backend.get(slot).is_some() {
+                    return false;
+                }
+                (None, *random::<16>())
+            }
+            Some(expected) => {
+                let Some(current) = self.peek(slot) else {
+                    return false;
+                };
+                if current.version != expected {
+                    return false;
+                }
+                (Some(current.store_version), current.generation)
+            }
+        };
+        let next = body.map(|body| self.seal(slot, &generation, created_at_ms.unwrap_or(now), now, body));
+        if let Some(done) = self.backend.compare_and_set(slot, store_expected, next.clone()) {
             return done;
         }
         let current = self.backend.get(slot).map(|(version, _)| version);
-        if current != expected {
+        if current != store_expected {
             return false;
         }
         match next {
@@ -712,15 +825,24 @@ impl SealedCache {
         }
     }
 
+    // A lost compare-and-set means another writer's change landed, so every
+    // round makes progress somewhere and the loop retries until its own
+    // lands. A small bound (32 at first) dropped members under contention on
+    // a loaded machine; the cap now only guards against a store whose
+    // compare-and-set never succeeds.
     fn index_update<F: Fn(&mut Vec<String>)>(&self, index_slot: &str, change: F) {
-        for _ in 0..32 {
+        for round in 0..INDEX_UPDATE_ROUNDS {
             let (version, mut list) = self.index_members_raw(index_slot);
             change(&mut list);
             let body = if list.is_empty() { None } else { Some(Zeroizing::new(serde_json::to_vec(&list).unwrap_or_default())) };
             if self.replace(index_slot, version, body.as_ref().map(|b| &b[..]), None) {
                 return;
             }
+            if round % 8 == 7 {
+                std::thread::yield_now();
+            }
         }
+        warn_once(&INDEX_UPDATE_WARNED, "token cache: an index update gave up after repeated compare-and-set failures");
     }
 
     /// Adds `member` (a slot) to the index at `index_slot`. Indexes are not
@@ -987,6 +1109,138 @@ mod tests {
         assert!(backend.raw(&slot).is_none());
     }
 
+    /// A key provider over a KMS that can be down, counting its lookups.
+    struct FlakyKeys {
+        inner: MemoryKeyProvider,
+        down: AtomicBool,
+        lookups: AtomicU64,
+    }
+
+    impl CacheKeyProvider for FlakyKeys {
+        fn current(&self) -> (String, CacheKey) {
+            self.inner.current()
+        }
+
+        fn by_id(&self, kid: &str) -> Result<Option<CacheKey>, String> {
+            self.lookups.fetch_add(1, Ordering::SeqCst);
+            if self.down.load(Ordering::SeqCst) {
+                return Err("the KMS is unreachable".into());
+            }
+            self.inner.by_id(kid)
+        }
+
+        fn index_key(&self) -> CacheKey {
+            self.inner.index_key()
+        }
+    }
+
+    #[test]
+    fn a_key_provider_outage_is_a_miss_and_keeps_the_entry() {
+        let backend = Arc::new(MemoryBackend::default());
+        let keys = Arc::new(FlakyKeys { inner: MemoryKeyProvider::new(), down: AtomicBool::new(false), lookups: AtomicU64::new(0) });
+        let c = cache(backend.clone(), keys.clone());
+        let slot = c.slot("session", "x");
+        c.write(&slot, b"tokens", None);
+        keys.down.store(true, Ordering::SeqCst);
+        assert!(c.read(&slot).is_none(), "no key now: a miss");
+        assert!(c.peek(&slot).is_none());
+        assert!(!c.replace(&slot, Some(1), Some(b"other"), None));
+        assert!(backend.raw(&slot).is_some(), "the entry is kept through the outage");
+        keys.down.store(false, Ordering::SeqCst);
+        assert_eq!(&c.read(&slot).unwrap().body[..], b"tokens", "and reads again once the KMS is back");
+    }
+
+    #[test]
+    fn an_unknown_kid_is_a_miss_and_keeps_the_entry() {
+        let backend = Arc::new(MemoryBackend::default());
+        let c = cache(backend.clone(), Arc::new(MemoryKeyProvider::new()));
+        let other = cache(backend.clone(), Arc::new(MemoryKeyProvider::new()));
+        let slot = c.slot("session", "x");
+        c.write(&slot, b"tokens", None);
+        let theirs = other.slot("session", "x");
+        backend.put(&theirs, backend.raw(&slot).unwrap());
+        assert!(other.read(&theirs).is_none());
+        assert!(backend.raw(&theirs).is_some(), "an entry under a kid this process does not know is kept");
+    }
+
+    /// A store whose versions start again at 1 for a slot written after a
+    /// delete, as a SQL table's row version might.
+    #[derive(Default)]
+    struct RestartingVersions {
+        rows: Mutex<HashMap<String, (u64, String)>>,
+    }
+
+    impl CacheBackend for RestartingVersions {
+        fn get(&self, slot: &str) -> Option<(u64, String)> {
+            self.rows.lock().unwrap().get(slot).cloned()
+        }
+
+        fn put(&self, slot: &str, value: String) {
+            let mut rows = self.rows.lock().unwrap();
+            let version = rows.get(slot).map(|(v, _)| v + 1).unwrap_or(1);
+            rows.insert(slot.to_string(), (version, value));
+        }
+
+        fn delete(&self, slot: &str) {
+            self.rows.lock().unwrap().remove(slot);
+        }
+
+        fn compare_and_set(&self, slot: &str, expected: Option<u64>, next: Option<String>) -> Option<bool> {
+            let mut rows = self.rows.lock().unwrap();
+            if rows.get(slot).map(|(v, _)| *v) != expected {
+                return Some(false);
+            }
+            match next {
+                Some(value) => {
+                    let version = expected.map(|v| v + 1).unwrap_or(1);
+                    rows.insert(slot.to_string(), (version, value));
+                }
+                None => {
+                    rows.remove(slot);
+                }
+            }
+            Some(true)
+        }
+    }
+
+    #[test]
+    fn a_refresh_never_overwrites_a_session_created_again_in_a_store_whose_versions_restart() {
+        let backend = Arc::new(RestartingVersions::default());
+        let c = SealedCache::new("test", backend.clone(), Arc::new(MemoryKeyProvider::new()), Lifetimes::default());
+        let slot = c.slot("session", "x");
+        c.write(&slot, b"first sign-in", None);
+        // A refresh reads the session ...
+        let read = c.read(&slot).unwrap();
+        assert_eq!(backend.get(&slot).unwrap().0, 1);
+        // ... it is revoked and the person signs in again: version 1 again.
+        c.remove(&slot);
+        c.write(&slot, b"second sign-in", None);
+        assert_eq!(backend.get(&slot).unwrap().0, 1, "the store's version restarted");
+        // ... and the refresh's write-back is refused.
+        assert!(!c.replace(&slot, Some(read.version), Some(b"revoked tokens"), None));
+        assert_eq!(&c.read(&slot).unwrap().body[..], b"second sign-in");
+        // A rewrite of the same entry keeps its generation and still works.
+        let now = c.read(&slot).unwrap();
+        assert!(c.replace(&slot, Some(now.version), Some(b"rotated"), None));
+        assert_eq!(&c.read(&slot).unwrap().body[..], b"rotated");
+    }
+
+    #[test]
+    fn eviction_at_capacity_opens_nothing() {
+        let backend = Arc::new(MemoryBackend::new(100, 0));
+        let keys = Arc::new(FlakyKeys { inner: MemoryKeyProvider::new(), down: AtomicBool::new(false), lookups: AtomicU64::new(0) });
+        let c = cache(backend.clone(), keys.clone());
+        let first = c.slot("session", "0");
+        for i in 0..1000 {
+            c.write(&c.slot("session", &i.to_string()), b"x", None);
+        }
+        assert_eq!(keys.lookups.load(Ordering::SeqCst), 0, "no entry was decrypted to make room");
+        assert_eq!(backend.len(), 100);
+        assert_eq!(backend.stats().evicted, 900);
+        assert!(backend.raw(&first).is_none(), "the oldest went first");
+        assert!(backend.raw(&c.slot("session", "999")).is_some());
+    }
+
     #[test]
     fn static_keys_rotate_and_two_processes_share_them() {
         let backend = Arc::new(MemoryBackend::default());
@@ -1003,6 +1257,8 @@ mod tests {
         let envelope: Value = serde_json::from_str(&backend.raw(&slot).unwrap()).unwrap();
         assert_eq!(envelope["kid"], "k2", "writes use the current key");
         assert!(one.read(&slot).is_none(), "a process without k2 cannot read it");
+        assert!(backend.raw(&slot).is_some(), "and does not delete it: a rolling rotation");
+        assert_eq!(&two.read(&slot).unwrap().body[..], b"v2");
         assert!(StaticKeyProvider::new(&index, &[("k", &[1u8; 16])]).is_err());
         assert!(StaticKeyProvider::new(&[1u8; 8], &[("k", &[1u8; 32])]).is_err());
         let text = StaticKeyProvider::from_text(&URL_SAFE_NO_PAD.encode([7u8; 32]), &[("k1", &URL_SAFE_NO_PAD.encode([1u8; 32]))]).unwrap();
