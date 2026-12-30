@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Iya CyberSecurity Solutions, LLC
 // SPDX-License-Identifier: MIT
 
+use crate::http_url::HttpUrl;
 use serde_json::Value;
 
 use crate::error::OidcError;
@@ -21,17 +22,14 @@ const REQUIRED: &[&str] = &[
 ];
 
 pub fn issuer_from_metadata_url(metadata_url: &str) -> Result<String, OidcError> {
-    let parts = url::Url::parse(metadata_url).map_err(|_| OidcError::new("config", format!("metadataUrl is not a URL: {metadata_url}")))?;
-    if parts.scheme() != "http" && parts.scheme() != "https" || parts.host_str().is_none() {
-        return Err(OidcError::new("config", format!("metadataUrl is not a URL: {metadata_url}")));
-    }
+    let parts = HttpUrl::parse(metadata_url).map_err(|_| OidcError::new("config", format!("metadataUrl is not a URL: {metadata_url}")))?;
     const MARKER: &str = "/.well-known/openid-configuration";
     let path = parts.path();
     let Some(at) = path.find(MARKER) else {
         return Err(OidcError::new("config", format!("metadataUrl must be the openid-configuration URL, not {metadata_url}")));
     };
     let prefix = path[..at].trim_end_matches('/');
-    let host = parts.host_str().unwrap_or("");
+    let host = parts.host_str();
     let port = parts.port().map(|p| format!(":{p}")).unwrap_or_default();
     Ok(format!("{}://{host}{port}{prefix}", parts.scheme()))
 }
@@ -40,10 +38,7 @@ fn must_be_url(value: &Value, name: &str) -> Result<String, OidcError> {
     let Some(text) = value.as_str().filter(|text| !text.is_empty()) else {
         return Err(OidcError::new("discovery", format!("OpenID Provider metadata {name} is missing")));
     };
-    let parts = url::Url::parse(text).map_err(|_| OidcError::new("discovery", format!("OpenID Provider metadata {name} is not a valid URL")))?;
-    if parts.scheme() != "http" && parts.scheme() != "https" || parts.host_str().is_none() {
-        return Err(OidcError::new("discovery", format!("OpenID Provider metadata {name} is not a valid URL")));
-    }
+    let parts = HttpUrl::parse(text).map_err(|_| OidcError::new("discovery", format!("OpenID Provider metadata {name} is not a valid URL")))?;
     if name == "issuer" && (parts.query().is_some() || parts.fragment().is_some()) {
         return Err(OidcError::new("discovery", "issuer must not contain a query or fragment"));
     }
@@ -105,11 +100,11 @@ pub fn discover_provider(metadata_url: &str, ca: Option<&str>) -> Result<JsonMap
 }
 
 pub fn well_known_urls(issuer: &str, suffix: &str) -> Vec<String> {
-    let Ok(parts) = url::Url::parse(issuer) else {
+    let Ok(parts) = HttpUrl::parse(issuer) else {
         return Vec::new();
     };
     let path = parts.path().trim_end_matches('/');
-    let host = parts.host_str().unwrap_or("");
+    let host = parts.host_str();
     let port = parts.port().map(|p| format!(":{p}")).unwrap_or_default();
     let origin = format!("{}://{host}{port}", parts.scheme());
     let inserted = format!("{origin}/.well-known/{suffix}{path}");
@@ -157,6 +152,13 @@ pub fn check_id_token_alg(alg: &str) -> Result<(), OidcError> {
     Ok(())
 }
 
+/// The scheme of `value`: `http` or `https` when it is a URL this client
+/// would dial, the scheme as written for any other scheme, and empty for an
+/// http(s) URL that src/http_url.rs refuses or for no URL at all, so a
+/// check for `https` refuses it.
 pub fn scheme_of(value: &str) -> String {
-    url::Url::parse(value).map(|u| u.scheme().to_string()).unwrap_or_default()
+    match HttpUrl::parse(value) {
+        Ok(parts) => parts.scheme().to_string(),
+        Err(_) => crate::http_url::scheme_of(value).filter(|scheme| scheme != "http" && scheme != "https").unwrap_or_default(),
+    }
 }
