@@ -27,7 +27,9 @@ pub fn send(raw_url: &str, method: &str, headers: &[(String, String)], body: Opt
         return Err(OidcError::new(code, format!("{raw_url} is not an http(s) URL")));
     }
     let agent = agent(ca, code)?;
-    let mut builder = ureq::http::Request::builder().method(method).uri(raw_url);
+    // The url crate's serialization (percent-encoded, IDNA host), which is
+    // what ureq 2 dialled; http::Uri alone refuses a non-ASCII path or query.
+    let mut builder = ureq::http::Request::builder().method(method).uri(parts.as_str());
     for (key, value) in headers {
         builder = builder.header(key.as_str(), value.as_str());
     }
@@ -75,6 +77,12 @@ fn platform_roots() -> Arc<Vec<ureq::tls::Certificate<'static>>> {
     ROOTS
         .get_or_init(|| {
             let found = rustls_native_certs::load_native_certs();
+            for error in &found.errors {
+                log::warn!("the operating system's trusted certificates could not all be read: {error}");
+            }
+            if found.certs.is_empty() {
+                log::warn!("the operating system's trust store holds no certificate: only tlsCa is trusted");
+            }
             Arc::new(found.certs.iter().map(|der| ureq::tls::Certificate::from_der(der.as_ref()).to_owned()).collect())
         })
         .clone()
@@ -219,5 +227,38 @@ mod tests {
         let err = send(&url, "GET", &[], None, None, "test").err().unwrap();
         assert!(err.to_string().contains("did not answer within 15 s"), "{err}");
         drop(hold);
+    }
+
+    #[test]
+    fn a_non_ascii_path_and_query_are_sent_percent_encoded() {
+        let (url, rx) = once(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec());
+        let url = format!("{url}/caf\u{e9}?name=J\u{fc}rgen");
+        assert_eq!(send(&url, "GET", &[], None, None, "test").unwrap().status, 200);
+        let seen = rx.recv().unwrap();
+        assert!(seen.starts_with("GET /x/caf%C3%A9?name=J%C3%BCrgen HTTP/1.1\r\n"), "{seen}");
+    }
+
+    #[test]
+    fn the_proxy_environment_is_not_used() {
+        let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        proxy.set_nonblocking(true).unwrap();
+        let proxy_url = format!("http://127.0.0.1:{}", proxy.local_addr().unwrap().port());
+        let (url, _rx) = once(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".to_vec());
+        let names = ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
+        let saved: Vec<Option<String>> = names.iter().map(|name| std::env::var(name).ok()).collect();
+        for name in names {
+            std::env::set_var(name, &proxy_url);
+        }
+        std::env::remove_var("NO_PROXY");
+        std::env::remove_var("no_proxy");
+        let answer = send(&url, "GET", &[], None, None, "test");
+        for (name, value) in names.iter().zip(saved) {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        }
+        assert_eq!(answer.unwrap().status, 204, "answered by the server, not the proxy");
+        assert!(proxy.accept().is_err(), "nothing connected to the proxy");
     }
 }
