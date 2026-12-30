@@ -370,12 +370,18 @@ class Driver:
         self.password = password
 
     def sts(self, url):
-        return origin_of(url).rstrip("/") == self.sts_origin
+        return (origin_of(url) + path_of(url)).startswith(self.sts_origin + "/")
+
+    def path(self, url):
+        """The path below iya-sts's base, which may be a realm's."""
+        path = path_of(url)
+        prefix = path_of(self.sts_origin).rstrip("/")
+        return path[len(prefix):] if self.sts(url) else path
 
     def label(self, url):
         """A constant naming where a request went, never text from the URL."""
         where = "iya-sts" if self.sts(url) else "demo" if origin_of(url).rstrip("/") == self.demo_origin else "elsewhere"
-        path = path_of(url)
+        path = self.path(url)
         for known in LOG_PATHS:
             if path.startswith(known):
                 return f"{where} {known}"
@@ -391,7 +397,7 @@ class Driver:
         status, headers, payload = self.client.request("POST", url, body=raw, headers={
             "accept": "application/json",
             "content-type": "application/json",
-            "origin": self.sts_origin,
+            "origin": origin_of(self.sts_origin),
             "x-csrf-token": csrf,
         })
         print(f"POST {status} {self.label(url)}", flush=True)
@@ -416,7 +422,7 @@ class Driver:
         status, headers, payload = self.get(url)
         if status in (301, 302, 303, 307, 308):
             return resolve_url(url, one_header(headers, "location"))
-        path = path_of(url)
+        path = self.path(url)
         query = query_of(url)
         if self.sts(url) and path.startswith("/authn/login"):
             pending = (query.get("authn") or [""])[0]
@@ -472,7 +478,7 @@ class Driver:
             step = parsed.get("step")
             location = resolve_url(self.sts_origin + "/", parsed["location"])
             if nxt == "mfa" and step == "enrol":
-                return self.skip_step(location, path_of(location))
+                return self.skip_step(location, self.path(location))
             return location
         if parsed.get("ok") is False:
             raise RuntimeError(f"the sign-in act was refused: {json.dumps(parsed)[:500]}")
@@ -502,7 +508,7 @@ class Driver:
         return self.after_act(url, posted, post_headers, post_body)
 
     def approve_gnap(self, url):
-        approval_id = path_of(url).rstrip("/").split("/")[-1]
+        approval_id = self.path(url).rstrip("/").split("/")[-1]
         opened = self.open_view(url, f"{self.sts_origin}/gnap-api/approve/{urllib.parse.quote(approval_id)}")
         if opened.get("redirect"):
             return opened["redirect"]

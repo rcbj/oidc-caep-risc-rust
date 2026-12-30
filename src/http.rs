@@ -17,6 +17,8 @@ pub struct Answer {
     pub dpop_nonce: String,
     /// The `WWW-Authenticate` response header, or empty.
     pub www_authenticate: String,
+    /// The `Retry-After` response header in seconds (its date form is not read).
+    pub retry_after_sec: Option<u64>,
 }
 
 /// Back-channel HTTP. Redirects are not followed. The process proxy environment is ignored.
@@ -59,6 +61,7 @@ pub fn send(raw_url: &str, method: &str, headers: &[(String, String)], body: Opt
     let header = |name: &str| response.headers().get(name).and_then(|value| value.to_str().ok()).unwrap_or("").to_string();
     let content_type = header("content-type");
     let dpop_nonce = header("dpop-nonce");
+    let retry_after_sec = header("retry-after").trim().parse::<u64>().ok();
     let www_authenticate = response.headers().get_all("www-authenticate").iter().filter_map(|value| value.to_str().ok()).collect::<Vec<_>>().join(", ");
     let mut buf = Vec::new();
     let mut reader = response.into_body().into_reader().take(MAX_BODY as u64 + 1);
@@ -67,7 +70,7 @@ pub fn send(raw_url: &str, method: &str, headers: &[(String, String)], body: Opt
         return Err(OidcError::new(code, format!("{raw_url} answered more than {MAX_BODY} bytes")));
     }
     let body = String::from_utf8_lossy(&buf).into_owned();
-    Ok(Answer { status, content_type, body, dpop_nonce, www_authenticate })
+    Ok(Answer { status, content_type, body, dpop_nonce, www_authenticate, retry_after_sec })
 }
 
 /// The operating system's trusted certificates (rustls-native-certs: the

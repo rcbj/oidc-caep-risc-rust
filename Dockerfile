@@ -11,6 +11,22 @@ COPY . .
 RUN python3 -B -m unittest discover -s scripts -p 'test_*.py'
 RUN cargo test --all-features && cargo build --lib
 
+# `--target agent`: examples/agent.rs, for scripts/live_agent.py. It holds no
+# configuration; the directory configure_agent.py wrote is mounted.
+FROM rust:1-bookworm AS agent-build
+RUN apt-get update && apt-get install -y --no-install-recommends cmake && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY src src
+COPY demo/main.rs demo/main.rs
+COPY demo/public demo/public
+COPY examples examples
+RUN cargo build --release --example agent
+
+FROM debian:bookworm-slim AS agent
+COPY --from=agent-build /src/target/release/examples/agent /usr/local/bin/agent
+ENTRYPOINT ["/usr/local/bin/agent"]
+
 FROM rust:1-bookworm AS build
 RUN apt-get update && apt-get install -y --no-install-recommends cmake && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
