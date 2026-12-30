@@ -241,6 +241,14 @@ impl JwsSigner for IyaSigner {
 // ---------------------------------------------------------------------------
 // JWE decryption.
 
+/// Whether a JWE protected header passes josekit's checks of the registered
+/// members (string types, base64url `x5t`/`apu`/`apv`, a `jwk` that is a JWK), which every
+/// JWE josekit decrypts gets anyway; `jwe.rs` asks it for every token, so
+/// Integrated HPKE, which josekit does not open, is held to the same rules.
+pub(crate) fn jwe_header_ok(header: &Map<String, Value>) -> bool {
+    JweHeader::from_map(header.clone()).is_ok()
+}
+
 /// Decrypts a compact JWE whose `alg` is a `Standard` row with one private
 /// `jwk`, by josekit. `None` for any failure (the caller has one error).
 pub(crate) fn decrypt_compact(token: &str, jwk: &Map<String, Value>, alg: &str) -> Option<Vec<u8>> {
@@ -299,5 +307,24 @@ impl JweDecrypter for IyaDecrypter {
 
     fn box_clone(&self) -> Box<dyn JweDecrypter> {
         Box::new(self.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_jwe_header_with_a_mistyped_registered_member_is_refused() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/tests/outbound/jwe/HPKE-0.json");
+        let vector: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let protected = vector["jwe"].as_str().unwrap().split('.').next().unwrap();
+        let header: Map<String, Value> = serde_json::from_slice(&crate::b64url_decode(protected, "header").unwrap()).unwrap();
+        assert!(jwe_header_ok(&header), "the Integrated HPKE vector's header passes");
+        for (name, value) in [("kid", Value::from(5)), ("apu", Value::from("not base64url!")), ("cty", Value::Bool(true))] {
+            let mut bad = header.clone();
+            bad.insert(name.into(), value);
+            assert!(!jwe_header_ok(&bad), "{name}");
+        }
     }
 }
