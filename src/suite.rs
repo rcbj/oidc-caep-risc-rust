@@ -1096,6 +1096,20 @@ fn reads_subject_forms() {
     let got = subject_of(email.as_object(), "https://i");
     assert_eq!(got.get("email").map(String::as_str), Some("A@x.com"));
     assert_eq!(got.len(), 1);
+    let opaque = json!({"format": "opaque", "id": "urn:uuid:b"});
+    let got = subject_of(opaque.as_object(), "https://i");
+    assert_eq!(got.get("person").map(String::as_str), Some("urn:uuid:b"), "a bare opaque subject is the sub");
+}
+
+#[test]
+fn an_iat_is_used_only_when_it_is_a_valid_time() {
+    use crate::ssf::valid_iat_ms;
+    assert_eq!(valid_iat_ms(Some(&json!(1_700_000_000))), Some(1_700_000_000_000));
+    assert_eq!(valid_iat_ms(Some(&json!(1_700_000_000.5))), Some(1_700_000_000_500));
+    for bad in [json!(0), json!(-5), json!(1e300), json!("1700000000x"), json!(null), json!({})] {
+        assert_eq!(valid_iat_ms(Some(&bad)), None, "{bad}");
+    }
+    assert_eq!(valid_iat_ms(None), None);
 }
 
 #[test]

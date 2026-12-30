@@ -1073,6 +1073,11 @@ impl RelyingParty {
         }
     }
 
+    /// The absolute session lifetime this relying party configures, in ms.
+    pub(crate) fn absolute_lifetime_ms(&self) -> u64 {
+        session_lifetimes(&self.config).absolute_sec.saturating_mul(1000)
+    }
+
     /// The entries under `kind`/`value` this process cannot open, with their
     /// sign-in markers (captured at a removal's first failure).
     pub(crate) fn unreadable_markers(&self, kind: &str, value: &str) -> Option<Vec<(String, String)>> {
@@ -1794,13 +1799,9 @@ fn claim_string(claims: &JsonMap, name: &str) -> String {
     claims.get(name).and_then(|v| v.as_str()).unwrap_or("").to_string()
 }
 
-/// `email_verified` is true (a boolean, or the string some providers send).
+/// `email_verified` is the boolean true (a string "true" is not).
 fn email_verified(claims: &JsonMap) -> bool {
-    match claims.get("email_verified") {
-        Some(Value::Bool(verified)) => *verified,
-        Some(Value::String(verified)) => verified == "true",
-        _ => false,
-    }
+    claims.get("email_verified") == Some(&Value::Bool(true))
 }
 
 fn login_from(tokens: TokenResponse, claims: JsonMap) -> Login {

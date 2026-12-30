@@ -121,7 +121,7 @@ fn mint(op: &Provider, subject: &str, nonce: &str) -> Value {
     let t = now() as i64;
     let mut claims = json!({
         "iss": op.url, "sub": subject, "aud": CLIENT, "exp": t + 300, "iat": t,
-        "email": format!("{subject}@example.com"), "email_verified": !subject.starts_with("unverified"), "preferred_username": subject, "sid": format!("sid-{subject}"),
+        "email": format!("{subject}@example.com"), "email_verified": if subject.starts_with("stringverified") { json!("true") } else { json!(!subject.starts_with("unverified")) }, "preferred_username": subject, "sid": format!("sid-{subject}"),
         "at_hash": hash_claim(&access, "RS256"),
     });
     if !nonce.is_empty() {
@@ -1425,6 +1425,7 @@ fn an_email_is_taken_only_when_verified() {
     let rp = relying_party(op);
     assert_eq!(sign_in(&rp, "verified-ann", "e1").email, "verified-ann@example.com");
     assert_eq!(sign_in(&rp, "unverified-bo", "e2").email, "", "an unverified email is not the person's");
+    assert_eq!(sign_in(&rp, "stringverified-cy", "e3").email, "", "only the boolean true verifies");
 }
 
 #[test]

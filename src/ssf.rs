@@ -180,8 +180,6 @@ struct RetryItem {
     deadline_ms: u64,
 }
 
-/// How long a removal stays on the retry list before it is dropped.
-const RETRY_DEADLINE_MS: u64 = 24 * 60 * 60_000;
 
 /// The unreadable entries under every target, or `None` if any target's
 /// list cannot be read.
@@ -214,6 +212,13 @@ struct Removals {
     cap: Option<usize>,
     /// For a test: the entries a poll retries.
     budget: Option<usize>,
+}
+
+/// A SET's `iat` in ms, when it is a finite, positive number of seconds
+/// a u64 of ms can hold; anything else is as if it were absent.
+pub(crate) fn valid_iat_ms(iat: Option<&Value>) -> Option<u64> {
+    let at = iat.and_then(as_f64)?;
+    (at.is_finite() && at > 0.0 && at < (u64::MAX / 1000) as f64).then(|| (at * 1000.0) as u64)
 }
 
 fn wall_ms() -> u64 {
@@ -292,7 +297,8 @@ pub fn subject_of(sub_id: Option<&JsonMap>, issuer: &str) -> HashMap<String, Str
     }
     let one = simple_subject(sub_id, issuer);
     let mut out = HashMap::new();
-    if let Some(person) = one.get("sub").filter(|v| !v.is_empty()) {
+    // A bare opaque subject is the person's sub.
+    if let Some(person) = one.get("sub").filter(|v| !v.is_empty()).or_else(|| one.get("opaque").filter(|v| !v.is_empty())) {
         out.insert("person".into(), person.clone());
     }
     if let Some(email) = one.get("email").filter(|v| !v.is_empty()) {
@@ -1266,6 +1272,10 @@ impl Worker {
     /// evicted set gets no fresh window).
     fn removal_failed(&self, rp: &RelyingParty, jti: &str, targets: &[(String, String)], cutoff_ms: u64, iat_ms: u64) -> bool {
         let now = wall_ms();
+        // A retry gives up once every session it could still end has passed
+        // its absolute lifetime: the bound, that lifetime and a minute from
+        // the first failure.
+        let first_failure = self.shared.lock().unwrap_or_else(|e| e.into_inner()).removals.first_failure.get(jti).copied().unwrap_or(now);
         // What cannot be opened now; kept only from a SET's first failure.
         // A capture whose list could not be read is taken again at the next
         // failure that can read it.
@@ -1282,6 +1292,7 @@ impl Worker {
             let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
             let removals = &mut shared.removals;
             let bound = removals.bound_ms.unwrap_or(REDELIVERY_BOUND_MS);
+            let deadline = first_failure.saturating_add(bound).saturating_add(rp.absolute_lifetime_ms()).saturating_add(60_000);
             let cap = removals.cap.unwrap_or(RETRY_MAX);
             let past = if removals.evicted.contains(jti) || now.saturating_sub(iat_ms) > bound {
                 true
@@ -1314,7 +1325,7 @@ impl Worker {
                 // The entries captured at the first failure; a SET with none
                 // (evicted, or past the bound at once) captures them now.
                 let marked = removals.captured.remove(jti).flatten().or(unreadable);
-                removals.list.push_back(RetryItem { targets: targets.to_vec(), marked, cutoff_ms, deadline_ms: now.saturating_add(removals.deadline_ms.unwrap_or(RETRY_DEADLINE_MS)) });
+                removals.list.push_back(RetryItem { targets: targets.to_vec(), marked, cutoff_ms, deadline_ms: removals.deadline_ms.map_or(deadline, |ms| now.saturating_add(ms)) });
                 if removals.list.len() > cap {
                     removals.list.pop_front();
                     lines.push("ssf: the removal retry list is full; its oldest entry was dropped".to_string());
@@ -1455,7 +1466,7 @@ impl Worker {
                 (first.is_some() || shared.removals.evicted.contains(jti), first)
             };
             let arrival = first.unwrap_or_else(wall_ms);
-            let iat_ms = payload.get("iat").and_then(as_f64).filter(|at| *at > 0.0).map(|at| (at * 1000.0) as u64).unwrap_or(arrival);
+            let iat_ms = valid_iat_ms(payload.get("iat")).unwrap_or(arrival);
             let cutoff = iat_ms.min(arrival).saturating_add(RETRY_IAT_GRACE_MS);
             let _ = retried;
             let mut sessions = {
