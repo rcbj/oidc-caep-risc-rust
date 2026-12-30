@@ -1794,12 +1794,23 @@ fn claim_string(claims: &JsonMap, name: &str) -> String {
     claims.get(name).and_then(|v| v.as_str()).unwrap_or("").to_string()
 }
 
+/// `email_verified` is true (a boolean, or the string some providers send).
+fn email_verified(claims: &JsonMap) -> bool {
+    match claims.get("email_verified") {
+        Some(Value::Bool(verified)) => *verified,
+        Some(Value::String(verified)) => verified == "true",
+        _ => false,
+    }
+}
+
 fn login_from(tokens: TokenResponse, claims: JsonMap) -> Login {
     let expires_at = tokens.expires_in.map(|secs| now_sec() + secs);
     Login {
         subject: map_str(&claims, "sub"),
         issuer: map_str(&claims, "iss"),
-        email: claim_string(&claims, "email"),
+        // An email is matched (by the Shared Signals receiver, among
+        // others) only when the provider says it is verified.
+        email: if email_verified(&claims) { claim_string(&claims, "email") } else { String::new() },
         name: claim_string(&claims, "name"),
         preferred_username: claim_string(&claims, "preferred_username"),
         sid: claim_string(&claims, "sid"),

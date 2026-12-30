@@ -708,7 +708,8 @@ impl SignalsReceiver {
     }
 
     /// Follows a local sign-in (`local_id`, `person`, `email`, `idp_session`,
-    /// `expires_at`). With `add_subjects`, a running receiver and a
+    /// `expires_at`). An `email` is matched against events, so it must be a
+    /// verified one (`Login::email` is set only when `email_verified`). With `add_subjects`, a running receiver and a
     /// transmitter that publishes `add_subject_endpoint`, it also calls Add
     /// Subject for the person, once per person: inline, on the caller's
     /// thread, bounded by the HTTP timeout, never retried. A refusal or a

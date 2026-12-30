@@ -121,7 +121,7 @@ fn mint(op: &Provider, subject: &str, nonce: &str) -> Value {
     let t = now() as i64;
     let mut claims = json!({
         "iss": op.url, "sub": subject, "aud": CLIENT, "exp": t + 300, "iat": t,
-        "email": format!("{subject}@example.com"), "preferred_username": subject, "sid": format!("sid-{subject}"),
+        "email": format!("{subject}@example.com"), "email_verified": !subject.starts_with("unverified"), "preferred_username": subject, "sid": format!("sid-{subject}"),
         "at_hash": hash_claim(&access, "RS256"),
     });
     if !nonce.is_empty() {
@@ -1417,6 +1417,14 @@ fn a_removal_past_its_retry_deadline_is_dropped_and_logged_once() {
     assert_eq!(receiver.retry_list_len(), 0, "dropped at the deadline");
     assert_eq!(lines.lock().unwrap().iter().filter(|line| line.contains("retry deadline")).count(), 1, "logged once");
     receiver.stop();
+}
+
+#[test]
+fn an_email_is_taken_only_when_verified() {
+    let op = start_provider();
+    let rp = relying_party(op);
+    assert_eq!(sign_in(&rp, "verified-ann", "e1").email, "verified-ann@example.com");
+    assert_eq!(sign_in(&rp, "unverified-bo", "e2").email, "", "an unverified email is not the person's");
 }
 
 #[test]

@@ -389,7 +389,7 @@ fn token_for(stub: &Stub, row: &HashMap<String, String>) -> Value {
     let at_hash = if bad { "aaaa".to_string() } else { hash_claim(&access_token, "RS256") };
     let payload = json!({
         "iss": stub.url, "sub": row.get("sub").cloned().unwrap_or_default(), "aud": aud, "exp": exp, "iat": iat,
-        "nonce": row.get("nonce").cloned().unwrap_or_default(), "email": row.get("email").cloned().unwrap_or_default(),
+        "nonce": row.get("nonce").cloned().unwrap_or_default(), "email": row.get("email").cloned().unwrap_or_default(), "email_verified": true,
         "name": "Demo User", "preferred_username": row.get("sub").cloned().unwrap_or_default(), "sid": row.get("sid").cloned().unwrap_or_default(),
         "at_hash": at_hash
     });

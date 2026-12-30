@@ -423,7 +423,7 @@ fn mint(op: &Op, cfg: &OpCfg, row: &HashMap<String, String>, jkt: &str, token_ty
     let subject = cfg.subject.clone().unwrap_or_else(|| "user-1".into());
     let mut payload = json!({
         "iss": op.url, "sub": subject, "aud": CLIENT, "exp": now() + 300, "iat": now() + cfg.iat_offset,
-        "email": format!("{subject}@example.com"), "sid": "sid-1"
+        "email": format!("{subject}@example.com"), "email_verified": true, "sid": "sid-1"
     });
     if !row.get("nonce").map(String::is_empty).unwrap_or(true) {
         payload["nonce"] = json!(row["nonce"]);

@@ -121,7 +121,7 @@ A `SignalsReceiver` built with `relying_party` removes the affected entries thro
 - At the size bound, an entry past its expiry goes first, then the oldest-written. The choice is made from plaintext, identifier-free metadata, without opening any entry. A sealed index removes an entry together with its index rows, and a live entry's index row is never dropped to make room.
 - Versions are below 2^53, so they survive JSON, and they are never reused.
 - Base64url is canonical: a padded or otherwise non-canonical envelope is malformed.
-- An account-wide event that names `{user, session}` ends every session of the person. Only CAEP `session-revoked` is narrowed to the session it names. An account-wide event that names only a session ends every session of the people who own a session there, and that session alone only when nobody does.
+- An account-wide event that names `{user, session}` ends every session of the person. Only CAEP `session-revoked` is narrowed to the session it names. An email is matched only when verified: the library keeps a person's email only when `email_verified` is true, and an email an application passes to `track` must be a verified one. An account-wide event that names only a session ends every session of the people who own a session there, and that session alone only when nobody does.
 - A SET ends only sessions signed in at or before min(its `iat`, its arrival) plus 60 seconds, so a late SET does not end a newer sign-in. The sign-in time is kept when a session is tracked again or refreshed, and is sealed with the record; a session whose sign-in time is unknown counts as covered.
 
 ## Wiping, and process hardening
