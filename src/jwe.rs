@@ -382,6 +382,9 @@ pub fn decrypt(token: &str, keys: &[Map<String, Value>], allow_cbc: bool) -> Res
 fn open_with(token: &str, p: &Parsed, jwk: &Map<String, Value>) -> Option<Vec<u8>> {
     let alg = text(&p.header, "alg");
     let enc = text(&p.header, "enc");
+    if !joseprovider::jwe_header_ok(&p.header) {
+        return None;
+    }
     if cryptotable::provider(Kind::JweAlg, alg) == Some(Provider::Standard) {
         // The policy above josekit: RSA of 2048 bits or more, and ECDH-ES
         // direct with no encrypted key.
