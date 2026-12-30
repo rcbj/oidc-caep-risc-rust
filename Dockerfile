@@ -3,6 +3,8 @@
 # `docker build --target test` runs the suite in this image.
 # The demo image below does not run it.
 FROM rust:1-bookworm AS test
+# cmake and a C compiler (gcc is in the image) build aws-lc-rs, the TLS provider.
+RUN apt-get update && apt-get install -y --no-install-recommends cmake && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
 # The install script's own tests (scripts/test_*.py), with the HTTP layer stubbed.
@@ -10,6 +12,7 @@ RUN python3 -B -m unittest discover -s scripts -p 'test_*.py'
 RUN cargo test --all-features && cargo build --lib
 
 FROM rust:1-bookworm AS build
+RUN apt-get update && apt-get install -y --no-install-recommends cmake && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src src

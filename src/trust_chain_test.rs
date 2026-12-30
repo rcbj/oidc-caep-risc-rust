@@ -98,18 +98,28 @@ fn chain(dir: &Path, san: &str) -> Chain {
 /// `published` decides whether GET /tls/server-certificate answers
 /// `presented` or 404. GET /metadata answers a small JSON document.
 fn serve(presented: &str, leaf_key: &str, published: bool) -> u16 {
-    let identity = native_tls::Identity::from_pkcs8(presented.as_bytes(), leaf_key.as_bytes()).expect("identity");
-    let acceptor = Arc::new(native_tls::TlsAcceptor::new(identity).expect("acceptor"));
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(presented.as_bytes()).map(|der| der.expect("certificate")).collect();
+    let key = PrivateKeyDer::from_pem_slice(leaf_key.as_bytes()).expect("key");
+    let config = rustls::ServerConfig::builder_with_provider(crate::tlsprovider::provider())
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions")
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .expect("server config");
+    let config = Arc::new(config);
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
     let chain_pem = presented.to_string();
     thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { break };
-            let acceptor = acceptor.clone();
+            let config = config.clone();
             let chain_pem = chain_pem.clone();
             thread::spawn(move || {
-                let Ok(mut tls) = acceptor.accept(stream) else { return };
+                let Ok(conn) = rustls::ServerConnection::new(config) else { return };
+                let mut tls = rustls::StreamOwned::new(conn, stream);
                 let mut request = Vec::new();
                 let mut buffer = [0u8; 2048];
                 while !request.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -128,8 +138,8 @@ fn serve(presented: &str, leaf_key: &str, published: bool) -> u16 {
                     ("404 Not Found", String::new())
                 };
                 let _ = write!(tls, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                tls.conn.send_close_notify();
                 let _ = tls.flush();
-                let _ = tls.shutdown();
             });
         }
     });
