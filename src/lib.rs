@@ -22,6 +22,7 @@ mod rp;
 mod sigalg;
 mod sigsign;
 mod ssf;
+mod tlsprovider;
 mod value;
 
 pub use b64::{b64url_decode, b64url_encode};
