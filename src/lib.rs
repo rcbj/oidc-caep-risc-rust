@@ -22,6 +22,7 @@ mod rp;
 mod sigalg;
 mod sigsign;
 mod ssf;
+mod tlsprovider;
 pub mod token_cache;
 mod value;
 

@@ -83,7 +83,7 @@ A request bound with DPoP carries the access token and the proof in its headers,
 
 ## Encryption algorithms
 
-The crate encrypts nothing. It decrypts JWE ID Tokens and UserInfo responses (`src/jwe.rs`, with josekit as `src/cryptotable.rs` says) when `decryptionKeys` is set: a five-part token is opened, and what is inside must be a signed JWT (nested, `cty` `JWT`), which then goes through the ordinary ID Token or UserInfo validation (an unsigned, encrypted-only token is refused). Without `decryptionKeys` an encrypted token is refused, never read. Tokens kept in the session cache are held in memory as they arrived. TLS is the platform's: `ureq` with `native-tls` (OpenSSL on Linux), with the provider's chain from `tlsCa` when set.
+The crate encrypts nothing. It decrypts JWE ID Tokens and UserInfo responses (`src/jwe.rs`, with josekit as `src/cryptotable.rs` says) when `decryptionKeys` is set: a five-part token is opened, and what is inside must be a signed JWT (nested, `cty` `JWT`), which then goes through the ordinary ID Token or UserInfo validation (an unsigned, encrypted-only token is refused). Without `decryptionKeys` an encrypted token is refused, never read. Tokens kept in the session cache are held in memory as they arrived. TLS is rustls with the aws-lc-rs provider (X25519MLKEM768 preferred, X25519 still offered), trusting the operating system's store plus `tlsCa`.
 
 | Direction | What | Key management (`alg`) | Content encryption (`enc`) | Refused | Config |
 |---|---|---|---|---|---|

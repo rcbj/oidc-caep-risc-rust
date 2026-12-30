@@ -78,12 +78,13 @@ jobs:
           set -eu
           python3 .github/scripts/release_decision.py stamp crates "$VERSION"
           # --allow-dirty: the stamped version is the workspace's only change.
+          # cmake builds aws-lc-sys (the TLS provider) as the tests' image does.
           docker run --rm \
             -v "$PWD":/src \
             -w /src \
             -e CARGO_REGISTRY_TOKEN \
             rust:1-bookworm \
-            cargo publish --locked --allow-dirty
+            sh -c 'apt-get update && apt-get install -y --no-install-recommends cmake && cargo publish --locked --allow-dirty'
 
       # Publishing and this step are one release: the tag it creates is the
       # baseline the next decision compares with.

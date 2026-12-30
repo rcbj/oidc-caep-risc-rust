@@ -111,6 +111,10 @@ let status = rp.decide_session(&session_id, &Access::new("read", "order", "42"))
 
 The section is off unless present, and a build without the feature refuses it. A section without `mode` is `local`, so a build with `pep` alone must say `"mode": "central"`. Every PEP failure is `Unavailable` (no policy held, iya-sts unreachable or answering badly, a panic while deciding), and `Decision::http_status()` answers it 403. `central`'s Permit cache (`permitCacheMs`) is emptied by a failed evaluation or heartbeat. With `signals` on the PEP starts as `down`; the receiver reports its stream (`requested` or `excluded` at start and after each good poll, `down` after a failed poll and on `stop()`), and while the stream is not `requested` a `local` PEP polls at `pollIntervalMs`. The PEP's key must be its own, and only the claims the realm's AuthZEN catalogue declares are sent. The demo protects `GET /orders/<id>` with the PEP and answers with `http_status()`, and its **Policy enforcement** tab (`/?tab=pep`, or `GET /pep-status` as JSON) shows the PEP's counters and timers live, with a Try it pane for `/orders/42` and `/attribute-protected`.
 
+## Building
+
+HTTP is ureq 3 on rustls with the aws-lc-rs provider, preferring the hybrid post-quantum key exchange X25519MLKEM768 (X25519 is still offered). The trust store is the operating system's (read with rustls-native-certs), plus `tlsCa`. Building aws-lc-rs needs **cmake and a C compiler** (and NASM on Windows); the Dockerfile installs cmake, and the Rust image carries gcc. The library names this provider on every TLS configuration it builds (`src/tlsprovider.rs`), so an application that links another rustls provider, or installs a different process default, does not change it.
+
 ## Tests
 
 ```bash
@@ -186,7 +190,7 @@ What changes for these credentials with iya-sts's mode (its `docs/v1.2.0/configu
 
 ## iya-sts trust chain (`tlsCa`)
 
-`tlsCa` names iya-sts's TLS listener CA trust chain; in `demo/oidc.json` it is `generated/idp-ca.pem` (relative to `demo/`). The library adds every certificate in that file as a trust anchor of its TLS connector, so the whole chain works and the path ends at the Root. It also verifies the host name against the leaf's subjectAltName (a DNS name, or an IP literal such as `127.0.0.1`). It reads the file for discovery, the token, UserInfo and JWKS requests, and the Shared Signals receiver.
+`tlsCa` names iya-sts's TLS listener CA trust chain; in `demo/oidc.json` it is `generated/idp-ca.pem` (relative to `demo/`). The library adds every certificate in that file as a trust anchor, beside the operating system's trusted certificates, so the whole chain works and the path ends at the Root. It also verifies the host name against the leaf's subjectAltName (a DNS name, or an IP literal such as `127.0.0.1`). It reads the file for discovery, the token, UserInfo and JWKS requests, and the Shared Signals receiver.
 
 `scripts/configure_iya_sts.py` writes it on every run (through `scripts/trust_chain.py`'s `save_trust_chain()`): the whole chain iya-sts publishes at `GET /tls/server-certificate` (leaf, TLS Issuing CA, Intermediate, Root), or the chain the TLS handshake presents when that endpoint is missing. It prints the path, the trust anchor's subject, and its SHA-256; compare the anchor with the Root CA on iya-sts's Server configuration, PKI page. The fetch itself is not verified (trust on first use). `python3 scripts/trust_chain.py --config demo/oidc.json` refreshes only the chain.
 
