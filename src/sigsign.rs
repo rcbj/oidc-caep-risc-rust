@@ -1063,8 +1063,8 @@ mod tests {
             let data = format!("signing input for {alg}");
             let sig = key.sign(alg, data.as_bytes()).unwrap();
             let jwk = key.public_jwk();
-            assert!(crate::sigalg::verify_jwk(&jwk, alg, data.as_bytes(), &sig), "{alg} did not verify");
-            assert!(!crate::sigalg::verify_jwk(&jwk, alg, b"other", &sig), "{alg} verified other data");
+            assert!(crate::joseprovider::verify_raw(&jwk, alg, data.as_bytes(), &sig), "{alg} did not verify");
+            assert!(!crate::joseprovider::verify_raw(&jwk, alg, b"other", &sig), "{alg} verified other data");
             // Round trip through the private JWK and PKCS #8.
             let again = SigningKey::from_jwk(&key.private_jwk(Some("k"))).unwrap();
             assert_eq!(again.public_jwk(), jwk, "{alg} JWK round trip");
