@@ -67,7 +67,7 @@ zeroize = "1"
 josekit = { version = "=0.11.1", default-features = false, features = ["aes-cbc-hmac-rustcrypto", "aes-gcm-rustcrypto", "aes-kw-rustcrypto", "ec-rustcrypto", "ed25519-dalek", "ed448-goldilocks-plus", "hmac-rustcrypto", "pbkdf2-rustcrypto", "rsa-rustcrypto", "x25519-dalek", "x448-goldilocks-plus"] }
 anyhow = "1"
 # The embedded iya-sts PEP (the `pep` feature; iya-sts#1206).
-iya-pep = { version = "0.1.0", optional = true }
+iya-pep = { version = "0.2", optional = true }
 
 # The token cache's opt-in hardening helper (setrlimit, prctl, mlockall).
 [target.'cfg(unix)'.dependencies]
