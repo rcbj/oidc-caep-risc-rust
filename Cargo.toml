@@ -1,6 +1,6 @@
 [package]
 name = "oidc-caep-risc"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.88"
 license = "MIT"
@@ -54,6 +54,13 @@ ureq = { version = "2.12", default-features = false, features = ["tls", "native-
 url = "2"
 # The token cache (src/token_cache.rs): keys and plaintexts wiped when dropped.
 zeroize = "1"
+# The standard JOSE library (MIT OR Apache-2.0) on its RustCrypto backends,
+# never OpenSSL (josekit needs a Rust backend for every algorithm it has,
+# used here or not): src/joseprovider.rs routes every row of the algorithm table
+# (src/cryptotable.rs) marked `standard` to it; anyhow carries the errors of
+# josekit's traits that this crate implements for the `iya` rows.
+josekit = { version = "=0.11.1", default-features = false, features = ["aes-cbc-hmac-rustcrypto", "aes-gcm-rustcrypto", "aes-kw-rustcrypto", "ec-rustcrypto", "ed25519-dalek", "ed448-goldilocks-plus", "hmac-rustcrypto", "pbkdf2-rustcrypto", "rsa-rustcrypto", "x25519-dalek", "x448-goldilocks-plus"] }
+anyhow = "1"
 # The embedded iya-sts PEP (the `pep` feature; iya-sts#1206).
 iya-pep = { version = "0.1.0", optional = true }
 

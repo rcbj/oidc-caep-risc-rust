@@ -667,6 +667,23 @@ fn envelope_parts(text: &str) -> Option<(String, Vec<u8>, Vec<u8>)> {
     Some((kid, nonce, ct))
 }
 
+/// The sign-in marker an envelope carries in the clear (`m`): a digest of
+/// the entry's write-once generation, kept when it is touched or re-sealed
+/// and new when the entry is written again. A process that cannot open the
+/// entry can still tell whether it is the one it saw. Not a secret, and
+/// never trusted for a read: only to decide that an entry is unchanged.
+fn sign_in_marker(generation: &[u8; 16]) -> String {
+    let mut hash = Sha256::new();
+    hash.update(b"iya-token-cache/marker");
+    hash.update(generation);
+    URL_SAFE_NO_PAD.encode(&hash.finalize()[..16])
+}
+
+fn marker_of(text: &str) -> Option<String> {
+    let envelope: Value = serde_json::from_str(text).ok()?;
+    Some(envelope.get("m")?.as_str()?.to_string())
+}
+
 /// The version a caller sees: the store's version and the entry's generation
 /// together, so neither alone can match an entry that was created again.
 fn token(store_version: u64, generation: &[u8; 16]) -> u64 {
@@ -742,7 +759,7 @@ impl SealedCache {
         let nonce = aes_gcm::Nonce::try_from(&nonce_bytes[..]).expect("a 12-byte nonce");
         let aad = aad(&self.namespace, slot, &kid);
         let ct = cipher.encrypt(&nonce, Payload { msg: &plain, aad: &aad }).expect("AES-GCM encryption does not fail");
-        json!({"v": 1, "kid": kid, "nonce": URL_SAFE_NO_PAD.encode(&nonce_bytes[..]), "ct": URL_SAFE_NO_PAD.encode(ct)}).to_string()
+        json!({"v": 1, "kid": kid, "nonce": URL_SAFE_NO_PAD.encode(&nonce_bytes[..]), "ct": URL_SAFE_NO_PAD.encode(ct), "m": sign_in_marker(generation)}).to_string()
     }
 
     fn unseal(&self, slot: &str, text: &str) -> Unsealed {
@@ -931,6 +948,54 @@ impl SealedCache {
         self.backend.delete(slot);
     }
 
+    /// The sign-in marker of the entry in `slot`, read without its key.
+    pub fn marker(&self, slot: &str) -> Option<String> {
+        self.backend.get(slot).and_then(|(_, text)| marker_of(&text))
+    }
+
+    /// Deletes the entry in `slot` only while it still carries `marker` (the
+    /// same sign-in), by compare-and-set where the store has it; answers
+    /// whether it is gone. A newer sign-in in the slot is kept.
+    pub fn delete_if_marker(&self, slot: &str, marker: &str) -> bool {
+        for _ in 0..INDEX_UPDATE_ROUNDS {
+            let Some((version, text)) = self.backend.get(slot) else {
+                return true;
+            };
+            if marker_of(&text).as_deref() != Some(marker) {
+                return false;
+            }
+            match self.backend.compare_and_set(slot, Some(version), None) {
+                Some(true) => return true,
+                // Touched in between: look again.
+                Some(false) => continue,
+                None => {
+                    self.backend.delete(slot);
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Deletes the entry read as `opened`, by compare-and-set: a touch in
+    /// between is looked at again, a newer sign-in is kept. Answers whether
+    /// it is gone.
+    pub fn delete_opened(&self, slot: &str, opened: &Opened) -> Result<bool, KeyUnavailable> {
+        let generation = opened.generation;
+        let mut expected = opened.version;
+        for _ in 0..INDEX_UPDATE_ROUNDS {
+            if self.try_replace(slot, Some(expected), None, None)? {
+                return Ok(true);
+            }
+            match self.try_peek(slot)? {
+                None => return Ok(true),
+                Some(now) if now.generation == generation => expected = now.version,
+                Some(_) => return Ok(false),
+            }
+        }
+        Ok(false)
+    }
+
     /// An index list: its version, and each member as (slot, listed at, the
     /// member's own expiry hint). An index under a key that is not available
     /// is `Err`: never read as empty and never overwritten.
@@ -1070,9 +1135,14 @@ impl SealedIndex {
     }
 
     fn open(&self, slot: &str) -> Option<(u64, Value)> {
+        self.open_created(slot).map(|(version, value, _)| (version, value))
+    }
+
+    // With when the record was first put (kept when it is put again).
+    fn open_created(&self, slot: &str) -> Option<(u64, Value, u64)> {
         let opened = self.sealed.peek(slot)?;
         let value: Value = serde_json::from_slice(&opened.body).ok()?;
-        Some((opened.version, value))
+        Some((opened.version, value, opened.created_at_ms))
     }
 
     fn facets_of(entry: &Value) -> Vec<(String, String)> {
@@ -1092,7 +1162,7 @@ impl SealedIndex {
     pub fn put_until(&self, id: &str, record: &Value, facets: &[(&str, &str)], expires_at_ms: Option<u64>) {
         let slot = self.sealed.slot("record", id);
         let wanted: Vec<(String, String)> = facets.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        let old = self.open(&slot);
+        let old = self.open_created(&slot);
         if old.is_none() {
             // Make room the way the bound would, but unlisting what goes.
             let mut rounds = 0;
@@ -1106,15 +1176,23 @@ impl SealedIndex {
             let _ = self.facets.index_add(&self.facet_slot(kind, value), &slot, expires_at_ms, &self.sealed);
         }
         let body = Zeroizing::new(serde_json::to_vec(&json!({"r": record, "f": wanted})).unwrap_or_default());
+        // A record put again (a refresh) keeps its creation time, the
+        // sign-in's, sealed with it.
         let now = wall_ms();
-        self.sealed.backend.put_until(&slot, self.sealed.seal(&slot, &random::<16>(), now, now, &body), expires_at_ms);
-        if let Some((_, old)) = old {
+        let created = old.as_ref().map_or(now, |(_, _, created)| *created);
+        self.sealed.backend.put_until(&slot, self.sealed.seal(&slot, &random::<16>(), created, now, &body), expires_at_ms);
+        if let Some((_, old, _)) = old {
             for (kind, value) in Self::facets_of(&old) {
                 if !wanted.contains(&(kind.clone(), value.clone())) {
                     let _ = self.facets.index_remove(&self.facet_slot(&kind, &value), &slot);
                 }
             }
         }
+    }
+
+    /// When the record under `id` was first put (ms since the epoch).
+    pub fn created_at_ms(&self, id: &str) -> Option<u64> {
+        self.open_created(&self.sealed.slot("record", id)).map(|(_, _, created)| created)
     }
 
     /// The record under `id`.

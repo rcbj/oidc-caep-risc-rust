@@ -49,7 +49,7 @@ The same camelCase keys work in a configuration file (`from_file`, `resolve_conf
 
 ## Signature and encryption algorithms
 
-What this library verifies, what it signs, and what it encrypts or decrypts is in [Signature and encryption algorithms](docs/algorithms.md).
+What this library verifies, what it signs, and what it encrypts or decrypts is in [Signature and encryption algorithms](docs/algorithms.md). The classical algorithms are done by josekit, the standard Rust JOSE library (on RustCrypto, without OpenSSL); the post-quantum and hybrid ones, which josekit does not have yet, by this crate's own code behind josekit's traits. [Which library does the work](docs/algorithms.md#which-library-does-the-work) has the table.
 
 ## DPoP
 
@@ -198,6 +198,7 @@ The demo image build copies that file in: `.dockerignore` admits only `demo/gene
 |---|---|
 | `src` | The library, crate `oidc-caep-risc`. |
 | `src/suite.rs` | `cargo test` ports of the Python relying-party and Shared Signals tests. |
+| `src/cryptotable.rs`, `src/joseprovider.rs` | The algorithm table (one row per `alg`/`enc`, josekit or this crate) and the one module that calls josekit. |
 | `src/profile_test.rs` | DPoP, acr, PAR required, the ID token algorithms, typ and at_hash, creation defaults, and the session cache. |
 | `demo` | `demo/main.rs` and `demo/public/` (`app.js` the events tab, `pep.js` the Policy enforcement tab, `panes.js` Collapse all, `menu.js` the user menu, `styles.css`). Config is `demo/oidc.json`. |
 | `scripts/configure_iya_sts.py` | Registers the confidential client on iya-sts and saves its listener CA trust chain where `tlsCa` names it. Loopback redirects follow the running container's `PORT`, then the shell `PORT`. `--pep central\|local` also sets up the embedded PEP and writes its `pep` section. Each `/admin-api` operation the index (`GET /admin-api`) marks for a transaction (`roles/add-member`, `users/set-password`) is sent with an `Iya-Transaction-ID`, created just before with the script's own token and used once, so the script runs against a product-mode iya-sts (`transactions.enforce` on). An iya-sts that cannot create one for a program (before rcbj/iya-sts#2761) gets the call without it; if that call is then refused with `transaction_required`, the script stops and says to run a newer iya-sts or set the realm's `transactions.enforce` to `warn`. The identifier is never printed. |

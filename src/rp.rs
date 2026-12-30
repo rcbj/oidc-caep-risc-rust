@@ -12,7 +12,6 @@ use base64::Engine;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::b64::b64url_encode;
 use crate::config::{apply_defaults, check_redirect, read_config_file};
 use crate::discovery::{discover_provider, id_token_algorithms, scheme_of};
 use crate::dpop::{resource_wants_nonce, Dpop, DPOP_ALG};
@@ -118,11 +117,10 @@ pub(crate) fn apply_client_auth(config: &JsonMap, key: Option<&ClientKey>, body:
                 header["kid"] = Value::String(kid.clone());
             }
             let claims = serde_json::json!({"iss": client_id, "sub": client_id, "aud": audience, "jti": uuid4(), "iat": now, "exp": now + 60});
-            let signing = format!("{}.{}", b64url_encode(&serde_json::to_vec(&header).unwrap_or_default()), b64url_encode(&serde_json::to_vec(&claims).unwrap_or_default()));
-            let sig = sign_jws(key, &alg, signing.as_bytes())?;
+            let assertion = sign_jws(key, &alg, &header, &claims)?;
             body.insert("client_id".into(), client_id);
             body.insert("client_assertion_type".into(), "urn:ietf:params:oauth:client-assertion-type:jwt-bearer".into());
-            body.insert("client_assertion".into(), format!("{signing}.{}", b64url_encode(&sig)));
+            body.insert("client_assertion".into(), assertion);
             Ok(())
         }
     }
@@ -305,6 +303,22 @@ pub trait SessionStore: Send + Sync {
     fn created_at_ms(&self, _session_id: &str) -> Option<u64> {
         None
     }
+
+    /// The entries listed under `kind`/`value` that this process cannot
+    /// open, each with its sign-in marker: what a removal past the
+    /// redelivery bound may still delete. `None` when the list itself cannot
+    /// be read (nothing could be captured). The default knows none.
+    fn unreadable_markers(&self, _kind: &str, _value: &str) -> Option<Vec<(String, String)>> {
+        Some(Vec::new())
+    }
+
+    /// A removal past the redelivery bound: as `remove_indexed_created_by`,
+    /// except that an entry this process cannot open is deleted only when it
+    /// is in `marked` and still carries that marker (the same sign-in), and
+    /// is otherwise kept without an error.
+    fn remove_indexed_past_bound(&self, kind: &str, value: &str, cutoff_ms: u64, _marked: &[(String, String)]) -> Result<usize, String> {
+        self.remove_indexed_created_by(kind, value, cutoff_ms)
+    }
 }
 
 /// The most sign-ins `MemorySessionStore::default()` keeps (`sessionMaxEntries`).
@@ -368,8 +382,11 @@ impl EncryptedSessionStore {
         self.sessions.slot("session", session_id)
     }
 
-    // With `cutoff_ms`, a session signed in after it is kept, and stays listed.
-    fn remove_members(&self, kind: &str, value: &str, cutoff_ms: Option<u64>) -> Result<usize, String> {
+    // With `cutoff_ms`, a session signed in after it is kept, and stays
+    // listed. Every entry is opened before it is deleted: one this process
+    // cannot open is kept and the removal fails (it is redelivered), unless
+    // `marked` (past the redelivery bound) names it with its marker.
+    fn remove_members(&self, kind: &str, value: &str, cutoff_ms: Option<u64>, marked: Option<&[(String, String)]>) -> Result<usize, String> {
         if value.is_empty() {
             return Ok(0);
         }
@@ -380,30 +397,58 @@ impl EncryptedSessionStore {
         let mut removed = 0;
         let mut failed: Option<String> = None;
         for member in &members {
-            if let Some(cutoff) = cutoff_ms {
-                match self.sessions.try_peek(member) {
-                    Ok(opened) => {
-                        if opened.is_some_and(|opened| opened.created_at_ms > cutoff) {
+            let gone = match self.sessions.try_peek(member) {
+                Ok(None) => true,
+                Ok(Some(opened)) => {
+                    if cutoff_ms.is_some_and(|cutoff| opened.created_at_ms > cutoff) {
+                        continue;
+                    }
+                    match self.sessions.delete_opened(member, &opened) {
+                        Ok(true) => {
+                            removed += 1;
+                            true
+                        }
+                        // A newer sign-in in the slot: kept.
+                        Ok(false) => continue,
+                        Err(e) => {
+                            failed.get_or_insert(e.to_string());
                             continue;
                         }
                     }
-                    Err(e) => {
+                }
+                Err(e) => match marked {
+                    None => {
                         failed.get_or_insert(e.to_string());
                         continue;
                     }
+                    Some(marked) => {
+                        let Some((_, marker)) = marked.iter().find(|(slot, _)| slot == member) else { continue };
+                        if !self.sessions.delete_if_marker(member, marker) {
+                            continue;
+                        }
+                        removed += 1;
+                        true
+                    }
+                },
+            };
+            if gone {
+                if let Err(e) = self.index.index_remove(&index, member) {
+                    failed.get_or_insert(e.to_string());
                 }
             }
-            self.sessions.remove(member);
-            if let Err(e) = self.index.index_remove(&index, member) {
-                failed.get_or_insert(e.to_string());
-                continue;
-            }
-            removed += 1;
         }
         match failed {
             Some(e) => Err(e),
             None => Ok(removed),
         }
+    }
+
+    fn unreadable(&self, kind: &str, value: &str) -> Option<Vec<(String, String)>> {
+        if value.is_empty() {
+            return Some(Vec::new());
+        }
+        let members = self.index.index_members(&self.index.slot(kind, value), &self.sessions).ok()?;
+        Some(members.into_iter().filter(|member| self.sessions.try_peek(member).is_err()).filter_map(|member| self.sessions.marker(&member).map(|marker| (member, marker))).collect())
     }
 }
 
@@ -461,11 +506,19 @@ impl SessionStore for EncryptedSessionStore {
     }
 
     fn remove_indexed(&self, kind: &str, value: &str) -> Result<usize, String> {
-        self.remove_members(kind, value, None)
+        self.remove_members(kind, value, None, None)
     }
 
     fn remove_indexed_created_by(&self, kind: &str, value: &str, cutoff_ms: u64) -> Result<usize, String> {
-        self.remove_members(kind, value, Some(cutoff_ms))
+        self.remove_members(kind, value, Some(cutoff_ms), None)
+    }
+
+    fn unreadable_markers(&self, kind: &str, value: &str) -> Option<Vec<(String, String)>> {
+        self.unreadable(kind, value)
+    }
+
+    fn remove_indexed_past_bound(&self, kind: &str, value: &str, cutoff_ms: u64, marked: &[(String, String)]) -> Result<usize, String> {
+        self.remove_members(kind, value, Some(cutoff_ms), Some(marked))
     }
 
     fn created_at_ms(&self, session_id: &str) -> Option<u64> {
@@ -584,6 +637,14 @@ impl SessionStore for MemorySessionStore {
 
     fn created_at_ms(&self, session_id: &str) -> Option<u64> {
         self.sealed.created_at_ms(session_id)
+    }
+
+    fn unreadable_markers(&self, kind: &str, value: &str) -> Option<Vec<(String, String)>> {
+        self.sealed.unreadable_markers(kind, value)
+    }
+
+    fn remove_indexed_past_bound(&self, kind: &str, value: &str, cutoff_ms: u64, marked: &[(String, String)]) -> Result<usize, String> {
+        self.sealed.remove_indexed_past_bound(kind, value, cutoff_ms, marked)
     }
 }
 
@@ -1010,6 +1071,17 @@ impl RelyingParty {
             Some(cutoff) => self.store().remove_indexed_created_by(kind, value, cutoff),
             None => self.store().remove_indexed(kind, value),
         }
+    }
+
+    /// The entries under `kind`/`value` this process cannot open, with their
+    /// sign-in markers (captured at a removal's first failure).
+    pub(crate) fn unreadable_markers(&self, kind: &str, value: &str) -> Option<Vec<(String, String)>> {
+        self.store().unreadable_markers(kind, value)
+    }
+
+    /// A removal past the redelivery bound (`SessionStore::remove_indexed_past_bound`).
+    pub(crate) fn remove_indexed_past_bound(&self, kind: &str, value: &str, cutoff_ms: u64, marked: &[(String, String)]) -> Result<usize, String> {
+        self.store().remove_indexed_past_bound(kind, value, cutoff_ms, marked)
     }
 
     /// `remove_session` for a retried event: a session signed in after

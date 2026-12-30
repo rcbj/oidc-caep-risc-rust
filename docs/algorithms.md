@@ -4,6 +4,15 @@ title: Signature and encryption algorithms
 
 # Signature and encryption algorithms
 
+## Which library does the work
+
+Every algorithm has one row in `src/cryptotable.rs`, naming its provider:
+
+- **josekit** 0.11.1 (MIT OR Apache-2.0, on its RustCrypto backends, never OpenSSL) parses and serializes every compact JWS and JWE, and does the cryptography of the classical rows: verifying and signing `RS256`/`384`/`512`, `PS256`/`384`/`512`, `ES256`/`384`/`512`, `ES256K`, `EdDSA` (Ed25519 and Ed448); verifying `HS256`/`384`/`512`; decrypting `RSA-OAEP-256`, `ECDH-ES` and `ECDH-ES+A128KW`/`A192KW`/`A256KW`; and the content encryption of every JWE (`A128GCM`/`A192GCM`/`A256GCM`, `A128CBC-HS256`/`A192CBC-HS384`/`A256CBC-HS512`).
+- **This crate's own code** (`src/sigalg.rs`, `src/sigsign.rs`, `src/jwe.rs`, `src/hpke_kems.rs`), behind josekit's `JwsVerifier`, `JwsSigner` and `JweDecrypter` traits (`src/joseprovider.rs`), does what josekit does not have yet: `Ed25519` by that name (RFC 9864; josekit knows only `EdDSA`), ML-DSA, SLH-DSA, the composite ML-DSA algorithms, ML-KEM and its key-wrap variants (the content key; josekit then decrypts the content), HPKE key encryption (likewise), and Integrated HPKE (no `enc`, opened by this crate alone).
+
+When josekit gains one of the second group, its row moves and nothing else changes. The policy (which algorithms are accepted, which keys may be tried, RSA of 2048 bits or more, the HMAC secret floor, the refusals, CBC only with `allowCbcJwe`, the one decryption error, the `at_hash` table) is applied above both providers and is the same for either.
+
 ## Signature algorithms
 
 What the crate verifies, then what it signs itself. What it encrypts is under [Encryption algorithms](#encryption-algorithms).
@@ -51,12 +60,12 @@ What the crate verifies, then what it signs itself. What it encrypts is under [E
   - SHA-384: `RS384`, `PS384`, `ES384`, `HS384`, `ML-DSA-65`, `ML-DSA-65-ES384`, `ML-DSA-87-ES384`.
   - SHA-512: `RS512`, `PS512`, `ES512`, `HS512`, `EdDSA` (either curve), `Ed25519`, `ML-DSA-87`, `ML-DSA-44-Ed25519`, `ML-DSA-65-Ed25519`.
   - SHAKE256 with a 114-octet output: `ML-DSA-87-Ed448`.
-- **Runtime:** pure Rust, RustCrypto crates (MIT OR Apache-2.0) as locked in `Cargo.lock`: `rsa` 0.10.0, `p256`/`p384`/`p521`/`k256` 0.14.0, `ed448-goldilocks` 0.14.0-pre.15 (a pre-release, the only Ed448 crate on the `signature` 3 generation), `ml-dsa` 0.1.3, `slh-dsa` 0.2.0, `hmac` 0.13.0, `sha2` 0.11.3, `shake` 0.1.0; and `ed25519-dalek` 3.0.0 (BSD-3-Clause); for decryption `ml-kem` 0.3.8, `x-wing` 0.1.1, `hpke` 0.15.3 (rust-hpke), `aes` 0.9.4, `aes-gcm` 0.11.1, `aes-kw` 0.3.1, `cbc` 0.2.1, `chacha20poly1305` 0.11.0, `cshake` 0.2.1 (KMAC256), `hkdf` 0.13.0, `x448` 0.14.0-pre.12 (pinned, a pre-release like `ed448-goldilocks`) and `x25519-dalek` 3.0.0 (BSD-3-Clause), `subtle` 2.6.1 (BSD-3-Clause). `ml-kem`, `x-wing` and `hpke` say they have never been independently audited. No system crypto library. Rust edition 2021. The minimum supported Rust version is 1.88 (`rust-version` in `Cargo.toml`): `sha2` 0.11 and the `icu_*` 2.4 crates under `url` need it. Built and tested on current stable Rust (`rust:1`).
+- **Runtime:** pure Rust: josekit 0.11.1 (MIT OR Apache-2.0) for the rows above, and RustCrypto crates (MIT OR Apache-2.0) as locked in `Cargo.lock`: `rsa` 0.10.0, `p256`/`p384`/`p521`/`k256` 0.14.0, `ed448-goldilocks` 0.14.0-pre.15 (a pre-release, the only Ed448 crate on the `signature` 3 generation), `ml-dsa` 0.1.3, `slh-dsa` 0.2.0, `hmac` 0.13.0, `sha2` 0.11.3, `shake` 0.1.0; and `ed25519-dalek` 3.0.0 (BSD-3-Clause); for decryption `ml-kem` 0.3.8, `x-wing` 0.1.1, `hpke` 0.15.3 (rust-hpke), `aes` 0.9.4, `aes-gcm` 0.11.1, `aes-kw` 0.3.1, `cbc` 0.2.1, `chacha20poly1305` 0.11.0, `cshake` 0.2.1 (KMAC256), `hkdf` 0.13.0, `x448` 0.14.0-pre.12 (pinned, a pre-release like `ed448-goldilocks`) and `x25519-dalek` 3.0.0 (BSD-3-Clause), `subtle` 2.6.1 (BSD-3-Clause). `ml-kem`, `x-wing` and `hpke` say they have never been independently audited. No system crypto library. Rust edition 2021. The minimum supported Rust version is 1.88 (`rust-version` in `Cargo.toml`): `sha2` 0.11 and the `icu_*` 2.4 crates under `url` need it. Built and tested on current stable Rust (`rust:1`).
 - **Interop:** every algorithm is checked against vectors produced by iya-sts's own signer (`src/tests/sig_interop/`, data only) in `src/sig_interop_test.rs`, through the SET verifier and the ID Token signature check: every valid vector must verify and every altered one must fail. `every_listed_algorithm_has_a_vector_that_verifies` fails if an algorithm on `JWS_ALGORITHMS` or `ID_TOKEN_HMAC_ALGORITHMS` has no passing vector.
 
 ### Signed by the library
 
-The crate signs two things: the `private_key_jwt` client assertion and the DPoP proof (`src/sigsign.rs`, the same signer as gnap-caep-risc-rust and saml2-sp-rust). It builds no request object (JAR): with PAR it pushes the plain authorization parameters as a form, and the authorization request carries `client_id` and `request_uri` only. It signs nothing for Shared Signals. No Cargo feature changes this list; the algorithms below are in every build. The wire formats are the ones the crate verifies: ECDSA `r || s`; ML-DSA and SLH-DSA pure, empty context, hedged (randomized); composites over M' with the Label as the ML-DSA context, both halves, the four ECDSA composites in the draft -07 encoding (`0x04 || x || y` public key, DER signature half).
+The crate signs two things: the `private_key_jwt` client assertion and the DPoP proof (serialized by josekit and signed by josekit for the classical algorithms, by `src/sigsign.rs` for the others, the same signer as gnap-caep-risc-rust and saml2-sp-rust). It builds no request object (JAR): with PAR it pushes the plain authorization parameters as a form, and the authorization request carries `client_id` and `request_uri` only. It signs nothing for Shared Signals. No Cargo feature changes this list; the algorithms below are in every build. The wire formats are the ones the crate verifies: ECDSA `r || s`; ML-DSA and SLH-DSA pure, empty context, hedged (randomized); composites over M' with the Label as the ML-DSA context, both halves, the four ECDSA composites in the draft -07 encoding (`0x04 || x || y` public key, DER signature half).
 
 | What is signed | Algorithms offered | Default | Key types / sizes | How it is chosen (config option) |
 |---|---|---|---|---|
@@ -72,7 +81,7 @@ A request bound with DPoP carries the access token and the proof in its headers,
 
 ## Encryption algorithms
 
-The crate encrypts nothing. It decrypts JWE ID Tokens and UserInfo responses (`src/jwe.rs`) when `decryptionKeys` is set: a five-part token is opened, and what is inside must be a signed JWT (nested, `cty` `JWT`), which then goes through the ordinary ID Token or UserInfo validation (an unsigned, encrypted-only token is refused). Without `decryptionKeys` an encrypted token is refused, never read. Tokens kept in the session cache are held in memory as they arrived. TLS is the platform's: `ureq` with `native-tls` (OpenSSL on Linux), with the provider's chain from `tlsCa` when set.
+The crate encrypts nothing. It decrypts JWE ID Tokens and UserInfo responses (`src/jwe.rs`, with josekit as `src/cryptotable.rs` says) when `decryptionKeys` is set: a five-part token is opened, and what is inside must be a signed JWT (nested, `cty` `JWT`), which then goes through the ordinary ID Token or UserInfo validation (an unsigned, encrypted-only token is refused). Without `decryptionKeys` an encrypted token is refused, never read. Tokens kept in the session cache are held in memory as they arrived. TLS is the platform's: `ureq` with `native-tls` (OpenSSL on Linux), with the provider's chain from `tlsCa` when set.
 
 | Direction | What | Key management (`alg`) | Content encryption (`enc`) | Refused | Config |
 |---|---|---|---|---|---|

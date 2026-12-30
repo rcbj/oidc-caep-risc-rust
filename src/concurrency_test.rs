@@ -578,6 +578,48 @@ fn receiver_on(tx: &Transmitter, ended: Arc<Mutex<Vec<String>>>) -> SignalsRecei
 }
 
 #[test]
+fn an_account_wide_event_naming_only_a_session_ends_every_session_of_its_owners() {
+    let tx = start_transmitter();
+    let ended = Arc::new(Mutex::new(Vec::new()));
+    let receiver = receiver_on(tx, Arc::clone(&ended));
+    receiver.track(session("W1", "wendy", "sid-w"));
+    receiver.track(session("W2", "wendy", ""));
+    receiver.track(session("X1", "xavier", "sid-x"));
+    receiver.track(session("N1", "", "sid-n"));
+    deliver(tx, &format!("{RISC}account-disabled"), json!({"format": "complex", "session": {"format": "opaque", "id": "sid-w"}}), json!({}), None);
+    receiver.poll_once().unwrap();
+    let mut got = ended.lock().unwrap().clone();
+    got.sort();
+    assert_eq!(got, vec!["W1".to_string(), "W2".to_string()], "every session of the person who owns the provider session");
+    ended.lock().unwrap().clear();
+    deliver(tx, &format!("{RISC}account-disabled"), json!({"format": "complex", "session": {"format": "opaque", "id": "sid-n"}}), json!({}), None);
+    receiver.poll_once().unwrap();
+    assert_eq!(*ended.lock().unwrap(), vec!["N1".to_string()], "nobody owns it: that session alone");
+    ended.lock().unwrap().clear();
+    deliver(tx, "https://schemas.openid.net/secevent/caep/event-type/session-revoked", json!({"format": "complex", "session": {"format": "opaque", "id": "sid-x"}}), json!({}), None);
+    receiver.track(session("X2", "xavier", ""));
+    receiver.poll_once().unwrap();
+    assert_eq!(*ended.lock().unwrap(), vec!["X1".to_string()], "session-revoked narrows to the session");
+    receiver.stop();
+}
+
+#[test]
+fn a_late_set_ends_only_sessions_signed_in_by_its_iat_plus_a_minute() {
+    let tx = start_transmitter();
+    let ended = Arc::new(Mutex::new(Vec::new()));
+    let receiver = receiver_on(tx, Arc::clone(&ended));
+    receiver.track(session("Y1", "yara", ""));
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    deliver_at(tx, &format!("{RISC}account-disabled"), json!({"format": "iss_sub", "iss": tx.url, "sub": "yara"}), json!({}), None, now - 120);
+    receiver.poll_once().unwrap();
+    assert!(ended.lock().unwrap().is_empty(), "signed in 120 s after the iat: a new sign-in, kept");
+    deliver_at(tx, &format!("{RISC}account-disabled"), json!({"format": "iss_sub", "iss": tx.url, "sub": "yara"}), json!({}), None, now - 30);
+    receiver.poll_once().unwrap();
+    assert_eq!(*ended.lock().unwrap(), vec!["Y1".to_string()], "30 s after the iat: ended");
+    receiver.stop();
+}
+
+#[test]
 fn concurrency_a_session_revoked_for_one_person_ends_only_their_sessions() {
     let tx = start_transmitter();
     let ended = Arc::new(Mutex::new(Vec::new()));
@@ -1282,6 +1324,102 @@ fn the_retry_list_is_retried_within_a_budget_in_rotation_and_logs_once() {
 }
 
 #[test]
+fn an_unreadable_entry_is_kept_within_the_bound_and_past_it_only_the_same_sign_in_goes() {
+    let op = start_provider();
+    let tx = start_transmitter();
+    let backend = Arc::new(MemoryBackend::new(10_000, 0));
+    let keys = Arc::new(SwitchKeys { current: Mutex::new("a".into()), known: Mutex::new(HashMap::from([("a".to_string(), [0x01; 32]), ("b".to_string(), [0x02; 32])])) });
+    // Another process that still holds key a.
+    let theirs_keys = Arc::new(SwitchKeys { current: Mutex::new("a".into()), known: Mutex::new(HashMap::from([("a".to_string(), [0x01; 32]), ("b".to_string(), [0x02; 32])])) });
+    let theirs = EncryptedSessionStore::new(backend.clone(), theirs_keys, Lifetimes::default());
+    let rp = relying_party(op);
+    rp.set_session_store(Arc::new(EncryptedSessionStore::new(backend.clone(), keys.clone(), Lifetimes::default())));
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let receiver = flaky_receiver(tx, &rp, Arc::clone(&lines));
+    receiver.set_redelivery_bound_ms(2_000);
+    sign_in(&rp, "zed", "z1");
+    sign_in(&rp, "zed", "z2");
+    // A rotation: the index list is re-sealed under b, and key a is lost here.
+    *keys.current.lock().unwrap() = "b".into();
+    sign_in(&rp, "zed", "z0");
+    keys.known.lock().unwrap().remove("a");
+    let jti = deliver(tx, &format!("{RISC}account-disabled"), json!({"format": "iss_sub", "iss": tx.url, "sub": "zed"}), json!({}), None);
+    receiver.poll_once().unwrap();
+    assert!(rp.session("z0").is_none(), "what this process can open goes");
+    assert!(theirs.get("z1").is_some() && theirs.get("z2").is_some(), "within the bound, what it cannot open is kept");
+    assert!(!tx.acked.lock().unwrap().contains(&jti) && !tx.errs.lock().unwrap().contains_key(&jti), "and the SET is redelivered");
+    // Meanwhile z1 is signed in again in the other process: a newer sign-in.
+    let login = theirs.get("z1").unwrap();
+    theirs.set("z1", login);
+    thread::sleep(Duration::from_millis(2_100));
+    receiver.poll_once().unwrap();
+    receiver.poll_once().unwrap();
+    assert!(tx.errs.lock().unwrap().contains_key(&jti), "past the bound: refused");
+    assert_eq!(receiver.retry_list_len(), 0);
+    assert!(theirs.get("z2").is_none(), "the sign-in captured at the first failure goes");
+    assert!(theirs.get("z1").is_some(), "the newer sign-in is kept");
+    receiver.stop();
+}
+
+#[test]
+fn past_the_bound_an_unreadable_list_waits_and_its_first_readable_listing_is_the_capture() {
+    let op = start_provider();
+    let tx = start_transmitter();
+    let backend = Arc::new(MemoryBackend::new(10_000, 0));
+    let keys = Arc::new(SwitchKeys { current: Mutex::new("a".into()), known: Mutex::new(HashMap::from([("a".to_string(), [0x01; 32]), ("c".to_string(), [0x03; 32])])) });
+    let theirs_keys = Arc::new(SwitchKeys { current: Mutex::new("a".into()), known: Mutex::new(HashMap::from([("a".to_string(), [0x01; 32]), ("c".to_string(), [0x03; 32])])) });
+    let theirs = EncryptedSessionStore::new(backend.clone(), theirs_keys, Lifetimes::default());
+    let rp = relying_party(op);
+    rp.set_session_store(Arc::new(EncryptedSessionStore::new(backend.clone(), keys.clone(), Lifetimes::default())));
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let receiver = flaky_receiver(tx, &rp, Arc::clone(&lines));
+    receiver.set_redelivery_bound_ms(2_000);
+    sign_in(&rp, "amy", "a1");
+    *keys.current.lock().unwrap() = "c".into();
+    sign_in(&rp, "amy", "a0");
+    // The list (under c) and a1 (under a) are both unreadable here.
+    keys.known.lock().unwrap().clear();
+    keys.known.lock().unwrap().insert("b".into(), [0x02; 32]);
+    *keys.current.lock().unwrap() = "b".into();
+    let jti = deliver(tx, &format!("{RISC}account-disabled"), json!({"format": "iss_sub", "iss": tx.url, "sub": "amy"}), json!({}), None);
+    receiver.poll_once().unwrap();
+    thread::sleep(Duration::from_millis(2_100));
+    receiver.poll_once().unwrap();
+    receiver.poll_once().unwrap();
+    assert!(tx.errs.lock().unwrap().contains_key(&jti), "past the bound: refused");
+    assert_eq!(receiver.retry_list_len(), 1, "nothing was captured, so the retry waits");
+    assert!(theirs.get("a1").is_some() && theirs.get("a0").is_some());
+    // The list can be read again; a1 still cannot. That listing is the capture.
+    keys.known.lock().unwrap().insert("c".into(), [0x03; 32]);
+    receiver.poll_once().unwrap();
+    assert_eq!(receiver.retry_list_len(), 0);
+    assert!(theirs.get("a0").is_none() && theirs.get("a1").is_none(), "both go: a1 by its captured marker");
+    receiver.stop();
+}
+
+#[test]
+fn a_removal_past_its_retry_deadline_is_dropped_and_logged_once() {
+    let op = start_provider();
+    let tx = start_transmitter();
+    let (rp, _store) = flaky_rp(op);
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let receiver = flaky_receiver(tx, &rp, Arc::clone(&lines));
+    receiver.set_redelivery_bound_ms(0);
+    receiver.set_retry_deadline_ms(0);
+    for who in ["bea", "cal"] {
+        sign_in(&rp, who, &format!("{who}-1"));
+        deliver(tx, &format!("{RISC}account-disabled"), json!({"format": "iss_sub", "iss": tx.url, "sub": who}), json!({}), None);
+    }
+    receiver.poll_once().unwrap();
+    assert_eq!(receiver.retry_list_len(), 2);
+    thread::sleep(Duration::from_millis(5));
+    receiver.poll_once().unwrap();
+    assert_eq!(receiver.retry_list_len(), 0, "dropped at the deadline");
+    assert_eq!(lines.lock().unwrap().iter().filter(|line| line.contains("retry deadline")).count(), 1, "logged once");
+    receiver.stop();
+}
+
+#[test]
 fn a_sign_out_never_fails_on_a_key_problem() {
     let op = start_provider();
     let rp = relying_party(op);
@@ -1306,11 +1444,11 @@ fn a_retried_removal_ends_only_sessions_signed_in_by_the_sets_iat_plus_a_minute(
     let subject = |sub: &str| HashMap::from([("person".to_string(), sub.to_string())]);
     // Signed in 30 s after the SET's iat: covered, ended.
     sign_in(&rp, "lou", "l1");
-    crate::ssf::revoke_in_store(&rp, &event, &subject("lou"), Some(now - 30_000 + 60_000)).unwrap();
+    crate::ssf::revoke_in_store(&rp, &event, &subject("lou"), &[], Some(now - 30_000 + 60_000)).unwrap();
     assert!(rp.session("l1").is_none(), "30 s after the iat is ended");
     // Signed in 120 s after it: a new sign-in, kept.
     sign_in(&rp, "max", "m1");
-    crate::ssf::revoke_in_store(&rp, &event, &subject("max"), Some(now - 120_000 + 60_000)).unwrap();
+    crate::ssf::revoke_in_store(&rp, &event, &subject("max"), &[], Some(now - 120_000 + 60_000)).unwrap();
     assert!(rp.session("m1").is_some(), "120 s after the iat is kept");
     // A store that cannot tell when a session was signed in: covered.
     let plain = Arc::new(PlainStore { keys: Mutex::new(Vec::new()), map: Mutex::new(HashMap::new()) });
