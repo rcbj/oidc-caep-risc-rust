@@ -31,7 +31,7 @@ The same camelCase keys work in a configuration file (`from_file`, `resolve_conf
 | `par` | `auto` | `auto` pushes when the provider has a PAR endpoint, and always when it sets `require_pushed_authorization_requests`. `always` fails at creation without an endpoint. `never` fails at creation when the provider requires PAR. |
 | `dpop` | `auto` | `auto` uses DPoP when the provider lists the proof algorithm in `dpop_signing_alg_values_supported`. `always` fails at creation otherwise. `never` sends no proofs. |
 | `dpopKey` | none | The DPoP private key, for several processes sharing one: PEM (PKCS#8, SEC 1 or PKCS#1) or a private JWK, inline, `file:`, `env:`, or a path. Any key type of [Signed by the library](docs/algorithms.md#signed-by-the-library) except Ed448 (refused until rcbj/iya-sts#2708). Without it a key for `dpopAlg` is generated at creation and held in memory only. |
-| `dpopAlg` | the key's (`ES256` for a generated key) | The proof algorithm. It must fit `dpopKey` when one is given. |
+| `dpopAlg` | the key's (`ES256` for a generated key) | The proof algorithm. It must fit `dpopKey` when one is given. Post-quantum proofs make large headers: see [Request size](docs/algorithms.md#request-size-with-post-quantum-dpop). |
 | `privateKey`, `privateKeyAlg` | none; the key's own algorithm (`RS256` for RSA) | The `private_key_jwt` key (PEM or a private JWK, inline, `file:`, `env:`, or a path) and the assertion algorithm, which must fit the key and, when the provider lists `token_endpoint_auth_signing_alg_values_supported`, be on that list. A JWK's `kid` goes in the assertion header. |
 | `decryptionKeys` | none | The private JWKs that open encrypted (JWE) ID Tokens and UserInfo responses: a JWK Set, a list of JWKs, or text naming one (`file:`, `env:`, a path, or the JSON). Checked at creation. See [Encryption algorithms](docs/algorithms.md#encryption-algorithms). |
 | `allowCbcJwe` | `false` | Accept `A128CBC-HS256`, `A192CBC-HS384` and `A256CBC-HS512` content encryption (as iya-sts's `crypto.allowCbcJwe` does). Off: those JWEs are refused before any key is used. |
@@ -43,11 +43,13 @@ The same camelCase keys work in a configuration file (`from_file`, `resolve_conf
 | `maxIdTokenAgeSec` | `600` | The oldest `iat` accepted. |
 | `sessionMaxEntries` | `10000` | The most sign-ins the default session store (`MemorySessionStore`) keeps. Past it, a new session drops the oldest-written one. A whole number, 1 or more. |
 | `sessionTtlSec` | `86400` | How long the default store keeps a sign-in after it was last written (sign-in or refresh). `0`: until removed or evicted. An expired entry is never answered. |
+| `sessionIdleTimeoutSec` | `86400` | The default store's idle timeout: a sign-in not used for this long is no session. `0`: off. See [Token cache security](docs/token-cache.md). |
+| `sessionAbsoluteLifetimeSec` | `2592000` | The default store's absolute lifetime: 30 days after the sign-in, however recently used. `0`: off. |
 | `redirectUri`, `postLogoutRedirectUri` | | https, or http on `localhost`, `127.0.0.1` or `[::1]`. `allowInsecure` does not relax this (it lets a development provider's own endpoints use http). A per-request `AuthorizeOptions::redirect_uri` is held to the same rule. |
 
 ## Signature and encryption algorithms
 
-What this library verifies, what it signs, and what it encrypts or decrypts is in [Signature and encryption algorithms](docs/algorithms.md).
+What this library verifies, what it signs, and what it encrypts or decrypts is in [Signature and encryption algorithms](docs/algorithms.md). The classical algorithms are done by josekit, the standard Rust JOSE library (on RustCrypto, without OpenSSL); the post-quantum and hybrid ones, which josekit does not have yet, by this crate's own code behind josekit's traits. [Which library does the work](docs/algorithms.md#which-library-does-the-work) has the table.
 
 ## DPoP
 
@@ -56,6 +58,8 @@ With DPoP in use, the relying party sends `dpop_jkt` on the authorization reques
 ## Session cache
 
 `complete_session(query, txn, session_id)` keeps the sign-in under a session identifier the application chooses (empty makes one, returned as `Login::session_id`). `session_access_token(session_id)` returns the cached access token while it has more than 30 seconds left, and otherwise refreshes it (with a DPoP proof when DPoP is in use) and updates the cache; a failed refresh removes the entry and returns the refusal. `refresh_session(session_id)` refreshes now whatever is left. `update_session` replaces a cached sign-in only while it is still cached. `remove_session` clears an entry (sign-out), and a refresh in flight for it then writes nothing back (see *Thread safety*). A `SignalsReceiver` built with `relying_party` removes the sessions a CAEP `session-revoked` (or any ending event) ends. The default store is `MemorySessionStore`, bounded by `sessionMaxEntries` and `sessionTtlSec` (`MemorySessionStore::new(max, ttl_sec)` builds one directly; `stats()` reports entries, bounds, and how many expired or were evicted; `purge_expired()` drops expired entries now, which a write also does when it needs room). An application that must never lose a live session to eviction keeps its own sessions below the bound and removes each one it ends. `set_session_store` takes any `SessionStore`, such as one shared by several processes.
+
+Every entry of the default store is encrypted (AES-256-GCM, under a random key held only in this process's memory), its slot is an HMAC of the session id, and each read checks the idle timeout and the absolute lifetime. For a store several processes share, `EncryptedSessionStore` puts the same protection over your storage (`CacheBackend`) with a key you supply (`StaticKeyProvider`, or your own `CacheKeyProvider` over a KMS); that is opt-in, and an application store without a key keeps working, unencrypted, under SHA-256 slots, with one warning. A `SignalsReceiver` with `relying_party` removes the affected sessions through the store on CAEP and RISC events. Every option and default is in [Token cache security](docs/token-cache.md).
 
 ## Thread safety
 
@@ -106,6 +110,10 @@ let status = rp.decide_session(&session_id, &Access::new("read", "order", "42"))
 ```
 
 The section is off unless present, and a build without the feature refuses it. A section without `mode` is `local`, so a build with `pep` alone must say `"mode": "central"`. Every PEP failure is `Unavailable` (no policy held, iya-sts unreachable or answering badly, a panic while deciding), and `Decision::http_status()` answers it 403. `central`'s Permit cache (`permitCacheMs`) is emptied by a failed evaluation or heartbeat. With `signals` on the PEP starts as `down`; the receiver reports its stream (`requested` or `excluded` at start and after each good poll, `down` after a failed poll and on `stop()`), and while the stream is not `requested` a `local` PEP polls at `pollIntervalMs`. The PEP's key must be its own, and only the claims the realm's AuthZEN catalogue declares are sent. The demo protects `GET /orders/<id>` with the PEP and answers with `http_status()`, and its **Policy enforcement** tab (`/?tab=pep`, or `GET /pep-status` as JSON) shows the PEP's counters and timers live, with a Try it pane for `/orders/42` and `/attribute-protected`.
+
+## Building
+
+HTTP is ureq 3 on rustls with the aws-lc-rs provider, preferring the hybrid post-quantum key exchange X25519MLKEM768 (X25519 is still offered). The trust store is the operating system's (read with rustls-native-certs), plus `tlsCa`. Building aws-lc-rs needs **cmake and a C compiler** (and NASM on Windows); the Dockerfile installs cmake, and the Rust image carries gcc. The library names this provider on every TLS configuration it builds (`src/tlsprovider.rs`), so an application that links another rustls provider, or installs a different process default, does not change it.
 
 ## Tests
 
@@ -182,7 +190,7 @@ What changes for these credentials with iya-sts's mode (its `docs/v1.2.0/configu
 
 ## iya-sts trust chain (`tlsCa`)
 
-`tlsCa` names iya-sts's TLS listener CA trust chain; in `demo/oidc.json` it is `generated/idp-ca.pem` (relative to `demo/`). The library adds every certificate in that file as a trust anchor of its TLS connector, so the whole chain works and the path ends at the Root. It also verifies the host name against the leaf's subjectAltName (a DNS name, or an IP literal such as `127.0.0.1`). It reads the file for discovery, the token, UserInfo and JWKS requests, and the Shared Signals receiver.
+`tlsCa` names iya-sts's TLS listener CA trust chain; in `demo/oidc.json` it is `generated/idp-ca.pem` (relative to `demo/`). The library adds every certificate in that file as a trust anchor, beside the operating system's trusted certificates, so the whole chain works and the path ends at the Root. It also verifies the host name against the leaf's subjectAltName (a DNS name, or an IP literal such as `127.0.0.1`). It reads the file for discovery, the token, UserInfo and JWKS requests, and the Shared Signals receiver.
 
 `scripts/configure_iya_sts.py` writes it on every run (through `scripts/trust_chain.py`'s `save_trust_chain()`): the whole chain iya-sts publishes at `GET /tls/server-certificate` (leaf, TLS Issuing CA, Intermediate, Root), or the chain the TLS handshake presents when that endpoint is missing. It prints the path, the trust anchor's subject, and its SHA-256; compare the anchor with the Root CA on iya-sts's Server configuration, PKI page. The fetch itself is not verified (trust on first use). `python3 scripts/trust_chain.py --config demo/oidc.json` refreshes only the chain.
 
@@ -194,6 +202,7 @@ The demo image build copies that file in: `.dockerignore` admits only `demo/gene
 |---|---|
 | `src` | The library, crate `oidc-caep-risc`. |
 | `src/suite.rs` | `cargo test` ports of the Python relying-party and Shared Signals tests. |
+| `src/cryptotable.rs`, `src/joseprovider.rs` | The algorithm table (one row per `alg`/`enc`, josekit or this crate) and the one module that calls josekit. |
 | `src/profile_test.rs` | DPoP, acr, PAR required, the ID token algorithms, typ and at_hash, creation defaults, and the session cache. |
 | `demo` | `demo/main.rs` and `demo/public/` (`app.js` the events tab, `pep.js` the Policy enforcement tab, `panes.js` Collapse all, `menu.js` the user menu, `styles.css`). Config is `demo/oidc.json`. |
 | `scripts/configure_iya_sts.py` | Registers the confidential client on iya-sts and saves its listener CA trust chain where `tlsCa` names it. Loopback redirects follow the running container's `PORT`, then the shell `PORT`. `--pep central\|local` also sets up the embedded PEP and writes its `pep` section. Each `/admin-api` operation the index (`GET /admin-api`) marks for a transaction (`roles/add-member`, `users/set-password`) is sent with an `Iya-Transaction-ID`, created just before with the script's own token and used once, so the script runs against a product-mode iya-sts (`transactions.enforce` on). An iya-sts that cannot create one for a program (before rcbj/iya-sts#2761) gets the call without it; if that call is then refused with `transaction_required`, the script stops and says to run a newer iya-sts or set the realm's `transactions.enforce` to `warn`. The identifier is never printed. |

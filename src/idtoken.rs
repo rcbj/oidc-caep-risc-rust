@@ -161,8 +161,7 @@ fn candidates<'a>(jwks: &'a [JsonMap], alg: &str, kid: &str) -> Vec<&'a JsonMap>
 /// a published key of the algorithm's type.
 pub(crate) fn signature_ok(token: &str, alg: &str, jwks: &[JsonMap], secret: &[u8]) -> Result<bool, OidcError> {
     let parts: Vec<&str> = token.split('.').collect();
-    let signing = format!("{}.{}", parts[0], parts[1]);
-    let sig = b64url_decode(parts[2], "signature").map_err(|err| OidcError::new("signature", format!("the ID token is not a compact JWS: {err}")))?;
+    b64url_decode(parts[2], "signature").map_err(|err| OidcError::new("signature", format!("the ID token is not a compact JWS: {err}")))?;
     if alg.starts_with("HS") {
         // RFC 7518 section 3.2: the key must be at least as long as the hash output.
         let needed = match alg { "HS384" => 48, "HS512" => 64, _ => 32 };
@@ -172,7 +171,7 @@ pub(crate) fn signature_ok(token: &str, alg: &str, jwks: &[JsonMap], secret: &[u
                 format!("the ID token was refused: the client secret is {} octets; {alg} needs at least {needed} (RFC 7518 section 3.2)", secret.len()),
             ));
         }
-        return Ok(verify_hmac(secret, alg, signing.as_bytes(), &sig));
+        return Ok(verify_hmac(secret, alg, token));
     }
     let header = decode_part(token, 0, "header")?;
     let kid = header.get("kid").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -181,7 +180,7 @@ pub(crate) fn signature_ok(token: &str, alg: &str, jwks: &[JsonMap], secret: &[u
         return Err(OidcError::new("signature", "signature verification failed: no applicable key"));
     }
     for jwk in keys {
-        if verify_signature(jwk, alg, signing.as_bytes(), &sig) {
+        if verify_signature(jwk, alg, token) {
             return Ok(true);
         }
     }

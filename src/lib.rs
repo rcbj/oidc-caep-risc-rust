@@ -5,6 +5,7 @@
 mod async_api;
 mod b64;
 mod config;
+mod cryptotable;
 mod discovery;
 mod dpop;
 mod error;
@@ -12,6 +13,7 @@ mod hpke_kems;
 mod http;
 mod idtoken;
 mod jwe;
+mod joseprovider;
 mod keys;
 #[cfg(feature = "pep")]
 pub mod pep;
@@ -20,6 +22,8 @@ mod rp;
 mod sigalg;
 mod sigsign;
 mod ssf;
+mod tlsprovider;
+pub mod token_cache;
 mod value;
 
 pub use b64::{b64url_decode, b64url_encode};
@@ -32,8 +36,9 @@ pub use jwe::{generate_key as generate_encryption_key, public_jwk as public_encr
 pub use sigsign::{SigningKey, SIGNING_ALGORITHMS};
 pub use keys::{ASYMMETRIC as JWS_ALGORITHMS, SYMMETRIC as ID_TOKEN_HMAC_ALGORITHMS};
 pub use pkce::{code_challenge_s256, random_token};
-pub use rp::{Access, AuthorizeOptions, EndSessionOptions, Login, MemorySessionStore, RelyingParty, SessionStore, SessionStoreStats, Transaction, DEFAULT_SESSION_MAX_ENTRIES, DEFAULT_SESSION_TTL_SEC, SESSION_REFRESH_MARGIN_SEC};
-pub use ssf::{subject_of, verify_compact_jws, Event, ReceiverHealth, ReceiverOptions, SignalEvent, SignalsReceiver};
+pub use rp::{Access, AuthorizeOptions, EncryptedSessionStore, EndSessionOptions, Login, MemorySessionStore, SESSION_NAMESPACE, RelyingParty, SessionStore, SessionStoreStats, Transaction, DEFAULT_SESSION_MAX_ENTRIES, DEFAULT_SESSION_TTL_SEC, SESSION_REFRESH_MARGIN_SEC};
+pub use ssf::{default_revoking_events, subject_of, verify_compact_jws, Event, ReceiverHealth, ReceiverOptions, SignalEvent, SignalsReceiver};
+pub use token_cache::{hardening, CacheBackend, CacheKeyProvider, Lifetimes, MemoryBackend, MemoryKeyProvider, StaticKeyProvider, DEFAULT_ABSOLUTE_LIFETIME_SEC, DEFAULT_IDLE_TIMEOUT_SEC};
 pub use value::JsonMap;
 
 #[cfg(all(test, feature = "local"))]
@@ -48,6 +53,10 @@ mod demo_pep_test;
 mod pep_test;
 #[cfg(test)]
 mod concurrency_test;
+#[cfg(test)]
+mod provider_concurrency_test;
+#[cfg(test)]
+mod strict_base64_test;
 #[cfg(test)]
 mod outbound_test;
 #[cfg(test)]
