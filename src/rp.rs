@@ -1587,7 +1587,10 @@ impl RelyingParty {
             }
             let mut auth: Vec<(String, String)> = auth.into_iter().collect();
             auth.sort();
-            let encoded = fields.iter().chain(auth.iter()).map(|(name, value)| format!("{}={}", query_escape(name), query_escape(value))).collect::<Vec<_>>().join("&");
+            // A pushed authorization request names the client itself, and a parameter
+            // is sent once (RFC 6749 section 3.1).
+            let own = fields.iter().filter(|(name, _)| auth.iter().all(|(known, _)| known != name));
+            let encoded = own.chain(auth.iter()).map(|(name, value)| format!("{}={}", query_escape(name), query_escape(value))).collect::<Vec<_>>().join("&");
             let answer = send(endpoint, "POST", &headers, Some(&encoded), self.tls_ca(), "protocol")?;
             if let Some(dpop) = &self.dpop {
                 dpop.remember_nonce(endpoint, &answer.dpop_nonce);

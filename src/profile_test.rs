@@ -263,7 +263,7 @@ fn op_metadata(op: &Op) -> Value {
         "response_types_supported": ["code"],
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": cfg.advertised,
-        "token_endpoint_auth_methods_supported": ["client_secret_basic"],
+        "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"],
         "code_challenge_methods_supported": ["S256"],
         "authorization_response_iss_parameter_supported": true
     });
@@ -280,6 +280,10 @@ fn op_metadata(op: &Op) -> Value {
 }
 
 fn client_ok(req: &Req) -> bool {
+    let body = form(&req.body);
+    if body.get("client_id").is_some_and(|id| id == CLIENT) && body.get("client_secret").is_some_and(|secret| secret == SECRET) {
+        return true;
+    }
     let Some(token) = req.headers.get("authorization").and_then(|h| h.strip_prefix("Basic ")) else {
         return false;
     };
@@ -315,6 +319,9 @@ fn op_handle(op: &Op, req: &Req) -> (u16, Vec<(String, String)>, Vec<u8>) {
         "/par" | "/token" if req.method == "POST" => {
             if !client_ok(req) {
                 return json_res(401, json!({"error": "invalid_client"}));
+            }
+            if url::form_urlencoded::parse(req.body.as_bytes()).filter(|(name, _)| name == "client_id").count() > 1 {
+                return json_res(400, json!({"error": "invalid_request", "error_description": "client_id is repeated"}));
             }
             if let Some(proof) = &proof {
                 if proof.claims.get("ath").is_some() {
@@ -790,6 +797,18 @@ fn par_required_by_the_provider() {
     let always = start_op(OpCfg::default());
     let err = RelyingParty::create(base(always, json!({"par": "always"}))).err().unwrap();
     assert!(err.to_string().contains("no pushed authorization endpoint"), "{err}");
+}
+
+#[test]
+fn a_pushed_request_names_the_client_once() {
+    let op = start_op(OpCfg { par: true, require_par: true, ..OpCfg::default() });
+    for method in ["client_secret_basic", "client_secret_post"] {
+        let rp = rp_for(op, json!({"tokenEndpointAuthMethod": method}));
+        let (txn, query) = browse(&rp, AuthorizeOptions::default());
+        assert!(txn.url.contains("request_uri="), "{method}");
+        assert_eq!(last(op, "/par").body.get("client_id").map(String::as_str), Some(CLIENT));
+        assert!(rp.complete(&query, &txn).is_ok(), "{method}");
+    }
 }
 
 // ---- 4. algorithms ------------------------------------------------------------------
