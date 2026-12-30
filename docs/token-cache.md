@@ -98,7 +98,13 @@ A `SignalsReceiver` built with `relying_party` removes the affected entries thro
 | CAEP `credential-change`, `token-claims-change` | Every session of the person. The next request refreshes or signs in again |
 | RISC `sessions-revoked`, `account-disabled`, `account-purged`, `credential-compromise`, `identifier-changed` | Every session of the person |
 
-`identifier-changed` is acted on when the stream delivers it. Add it to `events_requested` to ask for it. `RelyingParty::remove_sessions_of_subject`, `remove_sessions_of_sid` and `remove_sessions_of_subject_sid` do the same removals for the application. They return `Result<usize, String>`. When a removal fails (a store or key error), the receiver does not acknowledge the SET, so the transmitter delivers it again. `SessionStore::index_session` and `remove_indexed` return `Result` too, and a sign-in whose session cannot be indexed is refused, not kept unlisted.
+`identifier-changed` is acted on when the stream delivers it. Add it to `events_requested` to ask for it. `RelyingParty::remove_sessions_of_subject`, `remove_sessions_of_sid` and `remove_sessions_of_subject_sid` do the same removals for the application. They return `Result<usize, String>`. When a removal fails (a store or key error), the receiver does not acknowledge the SET, so the transmitter delivers it again. The rules for that:
+
+- **Callbacks after removals.** The library's own removals run first, then `onEndSessions`. A callback that panics is logged and the SET is acknowledged. If a removal fails after others succeeded, the callback hears now of the sessions already removed (a panic is logged and swallowed), and the SET is left for redelivery.
+- **A pass goes on.** A removal pass continues past an entry it cannot read (an unknown key id) and reports the error once at the end.
+- **The redelivery bound.** A SET whose removal keeps failing stays unacknowledged for 15 minutes from its first failure. After that it is refused, and its removal (event, subject, cutoff) goes on a local retry list of at most 10,000 entries (the oldest is dropped, with a log line). The list is retried at each poll, at most 100 entries or 2 seconds per poll, in rotation (a tried entry that fails moves to the back); the list going past the budget is logged once. The first-failure map is bounded at 10,000; a SET evicted from it that fails again is past the bound.
+- **A sign-out never fails on a key problem.** `remove_session` deletes the slot without opening it.
+- **What a retried removal ends.** Only sessions signed in at or before min(the SET's `iat`, its first failure) plus 60 seconds. The sign-in time is kept across refreshes, inside the sealed record. A session whose sign-in time is unknown (an application store that does not record it) counts as covered. `SessionStore::index_session` and `remove_indexed` return `Result` too, and a sign-in whose session cannot be indexed is refused, not kept unlisted.
 
 ## Redaction
 

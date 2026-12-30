@@ -1051,6 +1051,88 @@ impl SessionStore for FlakyIndexStore {
         }
         self.inner.remove_indexed(kind, value)
     }
+
+    fn remove_indexed_created_by(&self, kind: &str, value: &str, cutoff_ms: u64) -> Result<usize, String> {
+        if self.down.load(Ordering::SeqCst) {
+            return Err("the store is down".into());
+        }
+        self.inner.remove_indexed_created_by(kind, value, cutoff_ms)
+    }
+
+    fn created_at_ms(&self, id: &str) -> Option<u64> {
+        self.inner.created_at_ms(id)
+    }
+}
+
+/// Keys that can be switched and forgotten (a rotation that went wrong).
+struct SwitchKeys {
+    current: Mutex<String>,
+    known: Mutex<HashMap<String, [u8; 32]>>,
+}
+
+impl crate::token_cache::CacheKeyProvider for SwitchKeys {
+    fn current(&self) -> (String, crate::token_cache::CacheKey) {
+        let kid = self.current.lock().unwrap().clone();
+        let key = self.known.lock().unwrap()[&kid];
+        (kid, zeroize::Zeroizing::new(key))
+    }
+
+    fn by_id(&self, kid: &str) -> Result<Option<crate::token_cache::CacheKey>, String> {
+        Ok(self.known.lock().unwrap().get(kid).map(|key| zeroize::Zeroizing::new(*key)))
+    }
+
+    fn index_key(&self) -> crate::token_cache::CacheKey {
+        zeroize::Zeroizing::new([0x5a; 32])
+    }
+}
+
+#[test]
+fn a_partly_failed_removal_tells_the_application_what_went_and_the_pass_goes_on_past_an_unreadable_entry() {
+    let op = start_provider();
+    let tx = start_transmitter();
+    let backend = Arc::new(MemoryBackend::new(10_000, 0));
+    let keys = Arc::new(SwitchKeys { current: Mutex::new("a".into()), known: Mutex::new(HashMap::from([("a".to_string(), [0x01; 32]), ("b".to_string(), [0x02; 32])])) });
+    let one = relying_party(op);
+    let two = relying_party(op);
+    let flaky = Arc::new(FlakyIndexStore { inner: EncryptedSessionStore::new(backend.clone(), keys.clone(), Lifetimes::default()), down: std::sync::atomic::AtomicBool::new(true) });
+    one.set_session_store(flaky.clone());
+    two.set_session_store(Arc::new(EncryptedSessionStore::new(backend.clone(), keys.clone(), Lifetimes::default())));
+    let ended = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = Arc::clone(&ended);
+    let receiver = SignalsReceiver::new(
+        &tx.url,
+        Arc::new(move |ids, _| seen.lock().unwrap().extend(ids)),
+        ReceiverOptions { relying_party: Some(Arc::clone(&one)), poll_interval_ms: 60_000, on_error: Some(Arc::new(|_| {})), ..ReceiverOptions::default() },
+    )
+    .unwrap();
+    receiver.start().unwrap();
+    sign_in(&one, "pat", "p-here");
+    receiver.track(session("p-here", "pat", ""));
+    sign_in(&two, "pat", "p-a");
+    *keys.current.lock().unwrap() = "b".into();
+    sign_in(&two, "pat", "p-b");
+    let jti = deliver(tx, &format!("{RISC}account-disabled"), json!({"format": "iss_sub", "iss": tx.url, "sub": "pat"}), json!({}), None);
+    // The store's removal fails after this process's own session went: the
+    // application hears of that one now, and the SET waits for redelivery.
+    receiver.poll_once().unwrap();
+    assert_eq!(*ended.lock().unwrap(), vec!["p-here".to_string()]);
+    assert!(one.session("p-here").is_none());
+    assert!(!tx.acked.lock().unwrap().contains(&jti));
+    // Redelivered with the store back but p-a's key forgotten: the pass
+    // removes p-b past the unreadable p-a, and still does not acknowledge.
+    flaky.down.store(false, Ordering::SeqCst);
+    keys.known.lock().unwrap().remove("a");
+    receiver.poll_once().unwrap();
+    receiver.poll_once().unwrap();
+    assert!(two.session("p-b").is_none(), "the pass went on past the unreadable entry");
+    assert!(!tx.acked.lock().unwrap().contains(&jti), "and reported its error");
+    assert_eq!(*ended.lock().unwrap(), vec!["p-here".to_string()], "nobody is announced twice");
+    keys.known.lock().unwrap().insert("a".into(), [0x01; 32]);
+    receiver.poll_once().unwrap();
+    receiver.poll_once().unwrap();
+    assert!(two.session("p-a").is_none(), "with its key back, the last one goes");
+    assert!(tx.acked.lock().unwrap().contains(&jti));
+    receiver.stop();
 }
 
 #[test]
@@ -1074,6 +1156,145 @@ fn a_set_whose_removal_failed_is_not_acknowledged_and_is_handled_on_redelivery()
     assert!(rp.session("g1").is_none(), "the redelivered SET removed it");
     assert!(tx.acked.lock().unwrap().contains(&jti));
     receiver.stop();
+}
+
+#[test]
+fn a_removal_failing_past_the_redelivery_bound_is_refused_and_retried_locally() {
+    let op = start_provider();
+    let tx = start_transmitter();
+    let rp = relying_party(op);
+    let store = Arc::new(FlakyIndexStore { inner: EncryptedSessionStore::new(Arc::new(MemoryBackend::default()), shared_keys(), Lifetimes::default()), down: std::sync::atomic::AtomicBool::new(true) });
+    rp.set_session_store(store.clone());
+    let receiver = signals_receiver(tx, &rp);
+    receiver.set_redelivery_bound_ms(0);
+    sign_in(&rp, "kim", "k1");
+    let jti = deliver(tx, &format!("{RISC}account-disabled"), json!({"format": "iss_sub", "iss": tx.url, "sub": "kim"}), json!({}), None);
+    receiver.poll_once().unwrap();
+    assert!(!tx.acked.lock().unwrap().contains(&jti) && !tx.errs.lock().unwrap().contains_key(&jti), "first failure: left for redelivery");
+    receiver.poll_once().unwrap();
+    receiver.poll_once().unwrap();
+    assert!(tx.errs.lock().unwrap().contains_key(&jti), "past the bound: refused");
+    assert_eq!(receiver.retry_list_len(), 1, "and its removal kept locally");
+    assert!(rp.session("k1").is_some());
+    receiver.poll_once().unwrap();
+    assert_eq!(receiver.retry_list_len(), 1, "a retry that fails again stays on the list");
+    store.down.store(false, Ordering::SeqCst);
+    receiver.poll_once().unwrap();
+    assert_eq!(receiver.retry_list_len(), 0);
+    assert!(rp.session("k1").is_none(), "the local retry removed it");
+    receiver.stop();
+}
+
+fn flaky_receiver(tx: &Transmitter, rp: &Arc<RelyingParty>, lines: Arc<Mutex<Vec<String>>>) -> SignalsReceiver {
+    let receiver = SignalsReceiver::new(
+        &tx.url,
+        Arc::new(|_, _| {}),
+        ReceiverOptions { relying_party: Some(Arc::clone(rp)), poll_interval_ms: 60_000, on_error: Some(Arc::new(move |line| lines.lock().unwrap().push(line.to_string()))), ..ReceiverOptions::default() },
+    )
+    .unwrap();
+    receiver.start().unwrap();
+    receiver
+}
+
+fn flaky_rp(op: &Provider) -> (Arc<RelyingParty>, Arc<FlakyIndexStore>) {
+    let rp = relying_party(op);
+    let store = Arc::new(FlakyIndexStore { inner: EncryptedSessionStore::new(Arc::new(MemoryBackend::default()), shared_keys(), Lifetimes::default()), down: std::sync::atomic::AtomicBool::new(true) });
+    rp.set_session_store(store.clone());
+    (rp, store)
+}
+
+#[test]
+fn a_set_evicted_from_the_first_failure_map_is_past_the_bound_at_once() {
+    let op = start_provider();
+    let tx = start_transmitter();
+    let (rp, _store) = flaky_rp(op);
+    let receiver = flaky_receiver(tx, &rp, Arc::new(Mutex::new(Vec::new())));
+    receiver.set_retry_cap(1);
+    sign_in(&rp, "olga", "o1");
+    sign_in(&rp, "pia", "q1");
+    let first = deliver(tx, &format!("{RISC}account-disabled"), json!({"format": "iss_sub", "iss": tx.url, "sub": "olga"}), json!({}), None);
+    receiver.poll_once().unwrap();
+    let second = deliver(tx, &format!("{RISC}account-disabled"), json!({"format": "iss_sub", "iss": tx.url, "sub": "pia"}), json!({}), None);
+    // Both redelivered: the second's first failure evicts the first's.
+    for _ in 0..3 {
+        receiver.poll_once().unwrap();
+    }
+    let errs = tx.errs.lock().unwrap().clone();
+    assert!(errs.contains_key(&first), "evicted, so past the 15-minute bound without waiting for it");
+    assert!(!errs.contains_key(&second), "the second is still inside its window");
+    assert_eq!(receiver.retry_list_len(), 1);
+    receiver.stop();
+}
+
+#[test]
+fn the_retry_list_is_retried_within_a_budget_in_rotation_and_logs_once() {
+    let op = start_provider();
+    let tx = start_transmitter();
+    let (rp, store) = flaky_rp(op);
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let receiver = flaky_receiver(tx, &rp, Arc::clone(&lines));
+    receiver.set_redelivery_bound_ms(0);
+    receiver.set_retry_budget(1);
+    for (who, sid) in [("quinn", "r1"), ("ruth", "r2"), ("sam", "r3")] {
+        sign_in(&rp, who, sid);
+        deliver(tx, &format!("{RISC}account-disabled"), json!({"format": "iss_sub", "iss": tx.url, "sub": who}), json!({}), None);
+    }
+    for _ in 0..4 {
+        receiver.poll_once().unwrap();
+    }
+    assert_eq!(receiver.retry_list_len(), 3, "every one refused and listed; a failed retry stays listed");
+    store.down.store(false, Ordering::SeqCst);
+    let mut left = Vec::new();
+    for _ in 0..3 {
+        receiver.poll_once().unwrap();
+        left.push(receiver.retry_list_len());
+    }
+    assert_eq!(left, vec![2, 1, 0], "one entry a poll, each in turn");
+    for sid in ["r1", "r2", "r3"] {
+        assert!(rp.session(sid).is_none(), "{sid}");
+    }
+    let budget_lines = lines.lock().unwrap().iter().filter(|line| line.contains("retry budget")).count();
+    assert_eq!(budget_lines, 1, "the budget running out is logged once");
+    receiver.stop();
+}
+
+#[test]
+fn a_sign_out_never_fails_on_a_key_problem() {
+    let op = start_provider();
+    let rp = relying_party(op);
+    let keys = Arc::new(SwitchKeys { current: Mutex::new("a".into()), known: Mutex::new(HashMap::from([("a".to_string(), [0x01; 32])])) });
+    let backend = Arc::new(MemoryBackend::new(100, 0));
+    rp.set_session_store(Arc::new(EncryptedSessionStore::new(backend.clone(), keys.clone(), Lifetimes::default())));
+    sign_in(&rp, "tess", "t1");
+    let before = backend.slots().len();
+    keys.known.lock().unwrap().remove("a");
+    rp.remove_session("t1");
+    assert_eq!(backend.slots().len(), before - 1, "the slot is deleted without being opened");
+    keys.known.lock().unwrap().insert("a".into(), [0x01; 32]);
+    assert!(rp.session("t1").is_none());
+}
+
+#[test]
+fn a_retried_removal_ends_only_sessions_signed_in_by_the_sets_iat_plus_a_minute() {
+    let op = start_provider();
+    let rp = relying_party(op);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+    let event = format!("{RISC}account-disabled");
+    let subject = |sub: &str| HashMap::from([("person".to_string(), sub.to_string())]);
+    // Signed in 30 s after the SET's iat: covered, ended.
+    sign_in(&rp, "lou", "l1");
+    crate::ssf::revoke_in_store(&rp, &event, &subject("lou"), Some(now - 30_000 + 60_000)).unwrap();
+    assert!(rp.session("l1").is_none(), "30 s after the iat is ended");
+    // Signed in 120 s after it: a new sign-in, kept.
+    sign_in(&rp, "max", "m1");
+    crate::ssf::revoke_in_store(&rp, &event, &subject("max"), Some(now - 120_000 + 60_000)).unwrap();
+    assert!(rp.session("m1").is_some(), "120 s after the iat is kept");
+    // A store that cannot tell when a session was signed in: covered.
+    let plain = Arc::new(PlainStore { keys: Mutex::new(Vec::new()), map: Mutex::new(HashMap::new()) });
+    rp.set_session_store(plain.clone());
+    sign_in(&rp, "ned", "n1");
+    rp.remove_session_created_by("n1", Some(now - 120_000 + 60_000));
+    assert!(rp.session("n1").is_none(), "an unknown sign-in time is removed");
 }
 
 #[test]

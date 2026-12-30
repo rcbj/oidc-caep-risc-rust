@@ -293,6 +293,18 @@ pub trait SessionStore: Send + Sync {
     fn remove_indexed(&self, _kind: &str, _value: &str) -> Result<usize, String> {
         Ok(0)
     }
+
+    /// `remove_indexed` for a retried removal: only the sessions created at
+    /// or before `cutoff_ms` (a session whose creation time is unknown counts
+    /// as covered). The default cannot tell, and removes them all.
+    fn remove_indexed_created_by(&self, kind: &str, value: &str, _cutoff_ms: u64) -> Result<usize, String> {
+        self.remove_indexed(kind, value)
+    }
+
+    /// When the session was signed in (kept across refreshes), if known.
+    fn created_at_ms(&self, _session_id: &str) -> Option<u64> {
+        None
+    }
 }
 
 /// The most sign-ins `MemorySessionStore::default()` keeps (`sessionMaxEntries`).
@@ -355,6 +367,44 @@ impl EncryptedSessionStore {
     pub fn slot(&self, session_id: &str) -> String {
         self.sessions.slot("session", session_id)
     }
+
+    // With `cutoff_ms`, a session signed in after it is kept, and stays listed.
+    fn remove_members(&self, kind: &str, value: &str, cutoff_ms: Option<u64>) -> Result<usize, String> {
+        if value.is_empty() {
+            return Ok(0);
+        }
+        let index = self.index.slot(kind, value);
+        let members = self.index.index_members(&index, &self.sessions).map_err(|e| e.to_string())?;
+        // The pass goes on past an entry it cannot read or unlist, and
+        // reports the first error once at the end.
+        let mut removed = 0;
+        let mut failed: Option<String> = None;
+        for member in &members {
+            if let Some(cutoff) = cutoff_ms {
+                match self.sessions.try_peek(member) {
+                    Ok(opened) => {
+                        if opened.is_some_and(|opened| opened.created_at_ms > cutoff) {
+                            continue;
+                        }
+                    }
+                    Err(e) => {
+                        failed.get_or_insert(e.to_string());
+                        continue;
+                    }
+                }
+            }
+            self.sessions.remove(member);
+            if let Err(e) = self.index.index_remove(&index, member) {
+                failed.get_or_insert(e.to_string());
+                continue;
+            }
+            removed += 1;
+        }
+        match failed {
+            Some(e) => Err(e),
+            None => Ok(removed),
+        }
+    }
 }
 
 impl SessionStore for EncryptedSessionStore {
@@ -411,16 +461,15 @@ impl SessionStore for EncryptedSessionStore {
     }
 
     fn remove_indexed(&self, kind: &str, value: &str) -> Result<usize, String> {
-        if value.is_empty() {
-            return Ok(0);
-        }
-        let index = self.index.slot(kind, value);
-        let members = self.index.index_members(&index, &self.sessions).map_err(|e| e.to_string())?;
-        for member in &members {
-            self.sessions.remove(member);
-            self.index.index_remove(&index, member).map_err(|e| e.to_string())?;
-        }
-        Ok(members.len())
+        self.remove_members(kind, value, None)
+    }
+
+    fn remove_indexed_created_by(&self, kind: &str, value: &str, cutoff_ms: u64) -> Result<usize, String> {
+        self.remove_members(kind, value, Some(cutoff_ms))
+    }
+
+    fn created_at_ms(&self, session_id: &str) -> Option<u64> {
+        self.sessions.peek(&self.slot(session_id)).map(|opened| opened.created_at_ms)
     }
 }
 
@@ -527,6 +576,14 @@ impl SessionStore for MemorySessionStore {
 
     fn remove_indexed(&self, kind: &str, value: &str) -> Result<usize, String> {
         self.sealed.remove_indexed(kind, value)
+    }
+
+    fn remove_indexed_created_by(&self, kind: &str, value: &str, cutoff_ms: u64) -> Result<usize, String> {
+        self.sealed.remove_indexed_created_by(kind, value, cutoff_ms)
+    }
+
+    fn created_at_ms(&self, session_id: &str) -> Option<u64> {
+        self.sealed.created_at_ms(session_id)
     }
 }
 
@@ -945,6 +1002,30 @@ impl RelyingParty {
     /// store, which every process sharing it sees; answers how many. A store
     /// of the application's own without the indexes removes nothing here
     /// (the Shared Signals receiver still removes the sessions it tracked).
+    /// The removals of a retried Shared Signals event: with `cutoff_ms`,
+    /// only sessions signed in at or before it (an unknown sign-in time
+    /// counts as covered). `kind` is `sub`, `sid` or `sub-sid`.
+    pub(crate) fn remove_indexed_created_by(&self, kind: &str, value: &str, cutoff_ms: Option<u64>) -> Result<usize, String> {
+        match cutoff_ms {
+            Some(cutoff) => self.store().remove_indexed_created_by(kind, value, cutoff),
+            None => self.store().remove_indexed(kind, value),
+        }
+    }
+
+    /// `remove_session` for a retried event: a session signed in after
+    /// `cutoff_ms` is kept; one with an unknown sign-in time is removed.
+    /// Answers whether it removed it.
+    pub(crate) fn remove_session_created_by(&self, session_id: &str, cutoff_ms: Option<u64>) -> bool {
+        if let Some(cutoff) = cutoff_ms {
+            let store = self.store();
+            if store.created_at_ms(&Self::store_key(store.as_ref(), session_id)).is_some_and(|at| at > cutoff) {
+                return false;
+            }
+        }
+        self.remove_session(session_id);
+        true
+    }
+
     /// An error (a store or key error) means some may remain.
     pub fn remove_sessions_of_subject(&self, sub: &str) -> Result<usize, String> {
         self.store().remove_indexed("sub", sub)
