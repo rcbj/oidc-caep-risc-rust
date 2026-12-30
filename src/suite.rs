@@ -389,7 +389,7 @@ fn token_for(stub: &Stub, row: &HashMap<String, String>) -> Value {
     let at_hash = if bad { "aaaa".to_string() } else { hash_claim(&access_token, "RS256") };
     let payload = json!({
         "iss": stub.url, "sub": row.get("sub").cloned().unwrap_or_default(), "aud": aud, "exp": exp, "iat": iat,
-        "nonce": row.get("nonce").cloned().unwrap_or_default(), "email": row.get("email").cloned().unwrap_or_default(),
+        "nonce": row.get("nonce").cloned().unwrap_or_default(), "email": row.get("email").cloned().unwrap_or_default(), "email_verified": true,
         "name": "Demo User", "preferred_username": row.get("sub").cloned().unwrap_or_default(), "sid": row.get("sid").cloned().unwrap_or_default(),
         "at_hash": at_hash
     });
@@ -1035,6 +1035,11 @@ fn handle_tx(tx: &Transmitter, req: &Req) -> (u16, Vec<(String, String)>, Vec<u8
 }
 
 pub(crate) fn deliver(tx: &Transmitter, event_type: &str, sub_id: Value, extra: Value, key: Option<&RsaPrivateKey>) -> String {
+    deliver_at(tx, event_type, sub_id, extra, key, SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs())
+}
+
+/// `deliver` with the SET's `iat` given.
+pub(crate) fn deliver_at(tx: &Transmitter, event_type: &str, sub_id: Value, extra: Value, key: Option<&RsaPrivateKey>, iat: u64) -> String {
     let mut buf = [0u8; 16];
     rand::Rng::fill_bytes(&mut rand::rng(), &mut buf);
     let jti = format!("{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
@@ -1049,7 +1054,7 @@ pub(crate) fn deliver(tx: &Transmitter, event_type: &str, sub_id: Value, extra: 
         "iss": tx.url,
         "aud": "my-app",
         "jti": jti,
-        "iat": SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs(),
+        "iat": iat,
         "sub_id": sub_id,
         "events": {event_type: event}
     });
@@ -1091,6 +1096,20 @@ fn reads_subject_forms() {
     let got = subject_of(email.as_object(), "https://i");
     assert_eq!(got.get("email").map(String::as_str), Some("A@x.com"));
     assert_eq!(got.len(), 1);
+    let opaque = json!({"format": "opaque", "id": "urn:uuid:b"});
+    let got = subject_of(opaque.as_object(), "https://i");
+    assert_eq!(got.get("person").map(String::as_str), Some("urn:uuid:b"), "a bare opaque subject is the sub");
+}
+
+#[test]
+fn an_iat_is_used_only_when_it_is_a_valid_time() {
+    use crate::ssf::valid_iat_ms;
+    assert_eq!(valid_iat_ms(Some(&json!(1_700_000_000))), Some(1_700_000_000_000));
+    assert_eq!(valid_iat_ms(Some(&json!(1_700_000_000.5))), Some(1_700_000_000_500));
+    for bad in [json!(0), json!(-5), json!(1e300), json!("1700000000x"), json!(null), json!({})] {
+        assert_eq!(valid_iat_ms(Some(&bad)), None, "{bad}");
+    }
+    assert_eq!(valid_iat_ms(None), None);
 }
 
 #[test]

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Iya CyberSecurity Solutions, LLC
 // SPDX-License-Identifier: MIT
 
+pub mod agent;
 #[cfg(feature = "tokio")]
 mod async_api;
 mod b64;
@@ -22,8 +23,11 @@ mod rp;
 mod sigalg;
 mod sigsign;
 mod ssf;
+mod tlsprovider;
+pub mod token_cache;
 mod value;
 
+pub use agent::{Agent, AgentError, AgentErrorKind, AgentOptions, AgentTransaction, ActingFor, Approval, ApprovalWait, CancelWait, Demand, Service, ServiceClient};
 pub use b64::{b64url_decode, b64url_encode};
 pub use config::{apply_defaults, check_redirect, is_loopback, read_config_file, resolve_config, Resolved};
 pub use discovery::DEFAULT_SCOPES;
@@ -34,8 +38,9 @@ pub use jwe::{generate_key as generate_encryption_key, public_jwk as public_encr
 pub use sigsign::{SigningKey, SIGNING_ALGORITHMS};
 pub use keys::{ASYMMETRIC as JWS_ALGORITHMS, SYMMETRIC as ID_TOKEN_HMAC_ALGORITHMS};
 pub use pkce::{code_challenge_s256, random_token};
-pub use rp::{Access, AuthorizeOptions, EndSessionOptions, Login, MemorySessionStore, RelyingParty, SessionStore, SessionStoreStats, Transaction, DEFAULT_SESSION_MAX_ENTRIES, DEFAULT_SESSION_TTL_SEC, SESSION_REFRESH_MARGIN_SEC};
-pub use ssf::{subject_of, verify_compact_jws, Event, ReceiverHealth, ReceiverOptions, SignalEvent, SignalsReceiver};
+pub use rp::{Access, AuthorizeOptions, EncryptedSessionStore, EndSessionOptions, Login, MemorySessionStore, SESSION_NAMESPACE, RelyingParty, SessionStore, SessionStoreStats, Transaction, DEFAULT_SESSION_MAX_ENTRIES, DEFAULT_SESSION_TTL_SEC, SESSION_REFRESH_MARGIN_SEC};
+pub use ssf::{default_revoking_events, subject_of, verify_compact_jws, Event, ReceiverHealth, ReceiverOptions, SignalEvent, SignalsReceiver};
+pub use token_cache::{hardening, CacheBackend, CacheKeyProvider, Lifetimes, MemoryBackend, MemoryKeyProvider, StaticKeyProvider, DEFAULT_ABSOLUTE_LIFETIME_SEC, DEFAULT_IDLE_TIMEOUT_SEC};
 pub use value::JsonMap;
 
 #[cfg(all(test, feature = "local"))]

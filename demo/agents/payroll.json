@@ -1,0 +1,31 @@
+{
+  "displayName": "Payroll assistant",
+  "purpose": "Answers questions about payroll, and pays a bill once a person approved it",
+  "service": {
+    "clientId": "payroll-service",
+    "name": "Payroll",
+    "resource": "https://payroll.example.com/",
+    "authorizationServer": "payroll-as",
+    "scopes": ["payroll.read", "payroll.pay"]
+  },
+  "operations": {
+    "payroll.read": { "class": "read" },
+    "payroll.pay": {
+      "class": "consequential",
+      "details": {
+        "type": "object",
+        "properties": {
+          "invoice": { "type": "string", "maxLength": 64 },
+          "reason": { "type": "string", "maxLength": 256 }
+        },
+        "required": ["invoice"]
+      }
+    }
+  },
+  "delegation": {
+    "scopes": ["payroll.read", "payroll.pay"],
+    "operations": ["payroll.read", "payroll.pay"],
+    "approval": "none",
+    "expiresInDays": 1
+  }
+}
