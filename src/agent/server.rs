@@ -70,7 +70,7 @@ impl Servers {
     }
 
     fn discover(issuer: &str, allow_insecure: bool, ca: Option<&str>) -> Result<Server, AgentError> {
-        let parts = url::Url::parse(issuer).ok().filter(|url| url.query().is_none() && url.fragment().is_none() && (url.scheme() == "https" || (allow_insecure && url.scheme() == "http")));
+        let parts = crate::http_url::HttpUrl::parse(issuer).ok().filter(|url| url.query().is_none() && url.fragment().is_none() && (url.scheme() == "https" || (allow_insecure && url.scheme() == "http")));
         if parts.is_none() {
             return Err(AgentError::config(format!("an authorization server is named by its issuer identifier, an https URL without a query or fragment, not {issuer:?}")));
         }

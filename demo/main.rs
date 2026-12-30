@@ -12,6 +12,12 @@ use hmac::{KeyInit, Mac};
 use sha2::Sha256;
 use tiny_http::{Header, Method, Request, Response, StatusCode};
 
+// The library's URL module (src/http_url.rs), shared by the four client
+// libraries; the demo reads and moves its URLs with it, as the library does.
+#[path = "../src/http_url.rs"]
+mod http_url;
+use http_url::HttpUrl;
+
 fn now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
@@ -444,8 +450,8 @@ fn main() {
             if let Some(obj) = doc.as_object_mut() {
                 apply_redirects(obj, port, &public_url, public_given);
                 let redirect = obj.get("redirectUri").and_then(|v| v.as_str()).or_else(|| obj.get("redirect_uri").and_then(|v| v.as_str())).unwrap_or("http://localhost/");
-                if let Ok(parsed) = url::Url::parse(redirect) {
-                    let host = parsed.host_str().unwrap_or("");
+                if let Ok(parsed) = HttpUrl::parse(redirect) {
+                    let host = parsed.host_str();
                     secure = parsed.scheme() == "https" || is_loopback(host);
                 }
             }
@@ -1477,34 +1483,27 @@ fn redirects_for(redirect: &str, post: &str, public: &str, given: bool, port: u1
 }
 
 fn on_port(raw: &str, port: u16) -> String {
-    let Ok(mut parts) = url::Url::parse(raw) else {
+    let Ok(mut parts) = HttpUrl::parse(raw) else {
         return raw.to_string();
     };
-    let host = parts.host_str().unwrap_or("");
-    if !is_loopback(host) {
+    if !is_loopback(parts.host_str()) {
         return raw.to_string();
     }
     let _ = parts.set_port(Some(port));
-    if parts.path().is_empty() {
-        parts.set_path("/");
-    }
     parts.to_string()
 }
 
 fn move_origin(value: &str, public: &str) -> String {
     let base_text = if public.ends_with('/') { public.to_string() } else { format!("{public}/") };
-    let Ok(base) = url::Url::parse(&base_text) else {
+    let Ok(base) = HttpUrl::parse(&base_text) else {
         return value.to_string();
     };
-    let Ok(mut nxt) = url::Url::parse(value) else {
+    let Ok(mut nxt) = HttpUrl::parse(value) else {
         return value.to_string();
     };
     let _ = nxt.set_scheme(base.scheme());
     let _ = nxt.set_host(base.host_str());
     let _ = nxt.set_port(base.port());
-    if nxt.path().is_empty() {
-        nxt.set_path("/");
-    }
     nxt.to_string()
 }
 

@@ -12,6 +12,7 @@ mod dpop;
 mod error;
 mod hpke_kems;
 mod http;
+mod http_url;
 mod idtoken;
 mod jwe;
 mod joseprovider;

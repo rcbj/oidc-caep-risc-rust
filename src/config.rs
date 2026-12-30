@@ -84,11 +84,8 @@ pub fn is_loopback(hostname: &str) -> bool {
 /// A redirect URI is https, or http on a loopback host (`localhost`, `127.0.0.1`, `[::1]`).
 /// `allowInsecure` does not relax this; it is for a development provider's endpoints.
 pub fn check_redirect(value: &str, name: &str) -> Result<String, OidcError> {
-    let parts = url::Url::parse(value).map_err(|_| OidcError::new("config", format!("{name} is not a URL: {value}")))?;
-    if parts.scheme() != "http" && parts.scheme() != "https" || parts.host_str().is_none() {
-        return Err(OidcError::new("config", format!("{name} is not a URL: {value}")));
-    }
-    if parts.scheme() == "https" || (parts.scheme() == "http" && is_loopback(parts.host_str().unwrap_or(""))) {
+    let parts = crate::http_url::HttpUrl::parse(value).map_err(|_| OidcError::new("config", format!("{name} is not a URL: {value}")))?;
+    if parts.scheme() == "https" || (parts.scheme() == "http" && is_loopback(parts.host_str())) {
         return Ok(value.to_string());
     }
     Err(OidcError::new("config", format!("{name} must use https, or http on loopback: {value}")))
@@ -371,7 +368,7 @@ pub fn apply_defaults(config: &mut JsonMap) -> Result<(), OidcError> {
     // RFC 8707 section 2: what the sign-in's access token is for.
     let resource = config.remove("resource").filter(|v| !v.is_null()).map(|v| sprint(&v).trim().to_string()).unwrap_or_default();
     if !resource.is_empty() {
-        if !url::Url::parse(&resource).is_ok_and(|uri| uri.fragment().is_none()) {
+        if !crate::http_url::is_absolute_uri_without_fragment(&resource) {
             return Err(OidcError::new("config", "resource must be an absolute URI without a fragment"));
         }
         config.insert("resource".into(), Value::String(resource));
