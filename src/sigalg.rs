@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Iya CyberSecurity Solutions, LLC
 // SPDX-License-Identifier: MIT
 
-//! Signature verification for every asymmetric algorithm iya-sts signs with:
-//! JWS (RFC 7515/7518, RFC 8037, RFC 8812, RFC 9964, FIPS 204/205 and the
-//! JOSE composite ML-DSA drafts -03 and -07) and the XML Signature methods
-//! (RFC 9231 and draft-eastlake-rfc9231bis-xmlsec-uris).
+//! The signature algorithms this crate verifies itself: the rows
+//! `cryptotable.rs` marks `Iya` (the JWS `Ed25519` name, ML-DSA, SLH-DSA and
+//! the JOSE composite ML-DSA drafts -03 and -07). Every other algorithm is
+//! the standard libraries' (josekit for JWS, bergshamra for XML Signature),
+//! and [`verify_jwk`] refuses it. This module also holds the algorithm names
+//! and parameters the signer (`sigsign.rs`) and the wrappers share.
 //!
 //! Every function answers `true` only when the signature verifies; a key or
 //! signature of the wrong shape is a failed verification, never a panic.
@@ -15,8 +17,6 @@
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use rsa::traits::PublicKeyParts;
-use rsa::RsaPublicKey;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256, Sha384, Sha512};
 use signature::Verifier;
@@ -24,8 +24,9 @@ use signature::Verifier;
 /// The smallest RSA modulus accepted, in bits.
 pub const RSA_MIN_BITS: usize = 2048;
 
-/// Every asymmetric JWS `alg` this module verifies, in the order a library
-/// lists them. `Ed25519` is the curve-specific EdDSA name some peers send.
+/// Every asymmetric JWS `alg` this crate accepts, in the order a library
+/// lists them, whichever provider verifies it. `Ed25519` is the
+/// curve-specific EdDSA name some peers send.
 pub const JWS_ASYMMETRIC: &[&str] = &[
     "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "ES256K", "EdDSA", "Ed25519",
     "ML-DSA-44", "ML-DSA-65", "ML-DSA-87", "SLH-DSA-SHA2-128s", "SLH-DSA-SHAKE-128s",
@@ -66,51 +67,21 @@ fn text<'a>(jwk: &'a Map<String, Value>, name: &str) -> &'a str {
 }
 
 /// Verify a JWS signature over `data` (the ASCII signing input) with one
-/// public JWK. HMAC is not handled here.
+/// public JWK, for an algorithm `cryptotable.rs` gives to this crate. Any
+/// other algorithm is refused: josekit verifies those (`joseprovider.rs`).
 pub fn verify_jwk(jwk: &Map<String, Value>, alg: &str, data: &[u8], sig: &[u8]) -> bool {
+    use crate::cryptotable::{provider, Kind, Provider};
+    if provider(Kind::Jws, alg) != Some(Provider::Iya) {
+        return false;
+    }
     let Some(kty) = key_type(alg) else { return false };
-    if kty == "oct" || text(jwk, "kty") != kty {
+    if text(jwk, "kty") != kty {
         return false;
     }
     match kty {
-        "RSA" => {
-            let (Some(n), Some(e)) = (member(jwk, "n"), member(jwk, "e")) else { return false };
-            let Ok(key) = RsaPublicKey::new(rsa::BoxedUint::from_be_slice_vartime(&n), rsa::BoxedUint::from_be_slice_vartime(&e)) else { return false };
-            let (hash, pss) = match alg {
-                "RS256" => (Hash::Sha256, false),
-                "RS384" => (Hash::Sha384, false),
-                "RS512" => (Hash::Sha512, false),
-                "PS256" => (Hash::Sha256, true),
-                "PS384" => (Hash::Sha384, true),
-                _ => (Hash::Sha512, true),
-            };
-            rsa_verify(&key, hash, pss, data, sig)
-        }
-        "EC" => {
-            let curve = match (alg, text(jwk, "crv")) {
-                ("ES256", "P-256") => Curve::P256,
-                ("ES384", "P-384") => Curve::P384,
-                ("ES512", "P-521") => Curve::P521,
-                ("ES256K", "secp256k1") => Curve::K256,
-                _ => return false,
-            };
-            let (Some(x), Some(y)) = (member(jwk, "x"), member(jwk, "y")) else { return false };
-            let size = curve.field();
-            if x.len() != size || y.len() != size || sig.len() != 2 * size {
-                return false;
-            }
-            let mut point = vec![0x04];
-            point.extend_from_slice(&x);
-            point.extend_from_slice(&y);
-            ecdsa_verify(curve, &point, curve.hash(), data, sig, false)
-        }
         "OKP" => {
             let Some(x) = member(jwk, "x") else { return false };
-            match (alg, text(jwk, "crv")) {
-                ("EdDSA" | "Ed25519", "Ed25519") => ed25519_verify(&x, data, sig),
-                ("EdDSA", "Ed448") => ed448_verify(&x, data, sig),
-                _ => false,
-            }
+            alg == "Ed25519" && text(jwk, "crv") == "Ed25519" && ed25519_verify(&x, data, sig)
         }
         "AKP" => {
             // RFC 9964: the key is bound to one algorithm by its required `alg`.
@@ -165,70 +136,97 @@ impl Curve {
             Curve::P521 => 66,
         }
     }
-    fn hash(self) -> Hash {
-        match self {
-            Curve::P256 | Curve::K256 => Hash::Sha256,
-            Curve::P384 => Hash::Sha384,
-            Curve::P521 => Hash::Sha512,
-        }
-    }
 }
 
-/// RSASSA-PKCS1-v1_5, or RSASSA-PSS with MGF1 of the same hash and a salt
-/// of the hash's length. Keys under [`RSA_MIN_BITS`] are refused.
-pub fn rsa_verify(key: &RsaPublicKey, hash: Hash, pss: bool, data: &[u8], sig: &[u8]) -> bool {
-    if key.size() * 8 < RSA_MIN_BITS {
+/// The ECDSA half of a composite: `point` is the uncompressed SEC1 point
+/// on P-256 or P-384 and `message` is M', hashed with the curve's hash by
+/// josekit's ES256 or ES384 verifier. `sig` is a DER `Ecdsa-Sig-Value`, or
+/// the fixed-width `r || s` for a value exactly twice the field width. josekit
+/// accepts either `s` (low or high), as plain ECDSA does.
+fn composite_ecdsa_verify(curve: Curve, point: &[u8], message: &[u8], sig: &[u8]) -> bool {
+    use josekit::jws::{JwsVerifier, ES256, ES384};
+    let field = curve.field();
+    if point.len() != 2 * field + 1 || point[0] != 0x04 {
         return false;
     }
-    if pss {
-        let Ok(sig) = rsa::pss::Signature::try_from(sig) else { return false };
-        return match hash {
-            Hash::Sha256 => rsa::pss::VerifyingKey::<Sha256>::new(key.clone()).verify(data, &sig).is_ok(),
-            Hash::Sha384 => rsa::pss::VerifyingKey::<Sha384>::new(key.clone()).verify(data, &sig).is_ok(),
-            Hash::Sha512 => rsa::pss::VerifyingKey::<Sha512>::new(key.clone()).verify(data, &sig).is_ok(),
-        };
+    let crv = match curve {
+        Curve::P256 => "P-256",
+        Curve::P384 => "P-384",
+        _ => return false,
+    };
+    let mut map = Map::new();
+    map.insert("kty".into(), Value::from("EC"));
+    map.insert("crv".into(), Value::from(crv));
+    map.insert("x".into(), Value::from(URL_SAFE_NO_PAD.encode(&point[1..=field])));
+    map.insert("y".into(), Value::from(URL_SAFE_NO_PAD.encode(&point[field + 1..])));
+    let Ok(jwk) = josekit::jwk::Jwk::from_map(map) else { return false };
+    let verifier: Box<dyn JwsVerifier> = match curve {
+        Curve::P256 => match ES256.verifier_from_jwk(&jwk) {
+            Ok(verifier) => Box::new(verifier),
+            Err(_) => return false,
+        },
+        _ => match ES384.verifier_from_jwk(&jwk) {
+            Ok(verifier) => Box::new(verifier),
+            Err(_) => return false,
+        },
+    };
+    if let Some(raw) = der_ecdsa_signature(sig, field) {
+        if verifier.verify(message, &raw).is_ok() {
+            return true;
+        }
     }
-    let Ok(sig) = rsa::pkcs1v15::Signature::try_from(sig) else { return false };
-    match hash {
-        Hash::Sha256 => rsa::pkcs1v15::VerifyingKey::<Sha256>::new(key.clone()).verify(data, &sig).is_ok(),
-        Hash::Sha384 => rsa::pkcs1v15::VerifyingKey::<Sha384>::new(key.clone()).verify(data, &sig).is_ok(),
-        Hash::Sha512 => rsa::pkcs1v15::VerifyingKey::<Sha512>::new(key.clone()).verify(data, &sig).is_ok(),
-    }
+    sig.len() == 2 * field && verifier.verify(message, sig).is_ok()
 }
 
-/// ECDSA over `data` hashed with `hash`. `point` is the uncompressed SEC1
-/// point. `sig` is the fixed-width `r || s`; with `der_too` a DER
-/// `Ecdsa-Sig-Value` is tried first and `r || s` only for a value exactly
-/// twice the field width. Either `s` (low or high) is accepted, as plain
-/// ECDSA does: secp256k1's crate would otherwise refuse a high `s`, which
-/// RFC 8812 permits and other signers produce.
-pub fn ecdsa_verify(curve: Curve, point: &[u8], hash: Hash, data: &[u8], sig: &[u8], der_too: bool) -> bool {
-    use signature::hazmat::PrehashVerifier;
-    let digest = hash.digest(data);
-    let raw = sig.len() == 2 * curve.field();
-    macro_rules! run {
-        ($m:ident) => {{
-            let Ok(key) = $m::ecdsa::VerifyingKey::from_sec1_bytes(point) else { return false };
-            if der_too {
-                if let Ok(parsed) = $m::ecdsa::Signature::from_der(sig) {
-                    if key.verify_prehash(&digest, &parsed.normalize_s()).is_ok() {
-                        return true;
-                    }
+/// The fixed-width `r || s` of a DER `Ecdsa-Sig-Value` (SEC 1 C.5), or `None`
+/// unless it is exactly SEQUENCE { INTEGER r, INTEGER s } in minimal
+/// definite-length DER with r and s positive and at most `field` octets.
+fn der_ecdsa_signature(der: &[u8], field: usize) -> Option<Vec<u8>> {
+    fn element(input: &[u8], tag: u8) -> Option<(&[u8], &[u8])> {
+        let (&first, rest) = input.split_first()?;
+        if first != tag {
+            return None;
+        }
+        let (&len, rest) = rest.split_first()?;
+        let (len, rest) = match len {
+            0..=0x7f => (len as usize, rest),
+            0x81 => {
+                let (&long, rest) = rest.split_first()?;
+                if long < 0x80 {
+                    return None;
                 }
+                (long as usize, rest)
             }
-            if !raw {
-                return false;
-            }
-            let Ok(parsed) = $m::ecdsa::Signature::from_slice(sig) else { return false };
-            key.verify_prehash(&digest, &parsed.normalize_s()).is_ok()
-        }};
+            _ => return None,
+        };
+        (rest.len() >= len).then(|| rest.split_at(len))
     }
-    match curve {
-        Curve::P256 => run!(p256),
-        Curve::P384 => run!(p384),
-        Curve::P521 => run!(p521),
-        Curve::K256 => run!(k256),
+    fn place(int: &[u8], slot: &mut [u8]) -> Option<()> {
+        let (&first, _) = int.split_first()?;
+        if first & 0x80 != 0 || (first == 0 && int.len() > 1 && int[1] & 0x80 == 0) {
+            return None;
+        }
+        let value = if first == 0 { &int[1..] } else { int };
+        if value.is_empty() || value.len() > slot.len() {
+            return None;
+        }
+        let at = slot.len() - value.len();
+        slot[at..].copy_from_slice(value);
+        Some(())
     }
+    let (body, rest) = element(der, 0x30)?;
+    if !rest.is_empty() {
+        return None;
+    }
+    let (r, body) = element(body, 0x02)?;
+    let (s, body) = element(body, 0x02)?;
+    if !body.is_empty() {
+        return None;
+    }
+    let mut out = vec![0u8; 2 * field];
+    place(r, &mut out[..field])?;
+    place(s, &mut out[field..])?;
+    Some(out)
 }
 
 /// PureEdDSA on Ed25519 (RFC 8032).
@@ -437,9 +435,107 @@ pub fn composite_verify(comp: &Composite, public: &[u8], data: &[u8], sig: &[u8]
             } else {
                 trad_public.to_vec()
             };
-            ecdsa_verify(curve, &point, curve.hash(), &message, trad_signature, true)
+            composite_ecdsa_verify(curve, &point, &message, trad_signature)
         }
         Trad::Ed25519 => ed25519_verify(trad_public, &message, trad_signature),
         Trad::Ed448 => ed448_verify(trad_public, &message, trad_signature),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cryptotable::{Kind, Provider, TABLE};
+    use josekit::jwk::alg::ed::EdCurve;
+    use josekit::jwk::{Jwk, KeyPair};
+    use josekit::jws::{EdDSA, JwsSigner, JwsVerifier, ES256, ES256K, ES384, ES512, PS256, PS384, PS512, RS256, RS384, RS512};
+
+    /// A key pair josekit makes for a standard JWS algorithm, and josekit's
+    /// signer and verifier for it.
+    fn standard(alg: &str) -> (Jwk, Box<dyn JwsSigner>, Box<dyn JwsVerifier>) {
+        let pair: Jwk = match alg {
+            "RS256" | "RS384" | "RS512" | "PS256" | "PS384" | "PS512" => RS256.generate_key_pair(2048).unwrap().to_jwk_key_pair(),
+            "ES256" => ES256.generate_key_pair().unwrap().to_jwk_key_pair(),
+            "ES384" => ES384.generate_key_pair().unwrap().to_jwk_key_pair(),
+            "ES512" => ES512.generate_key_pair().unwrap().to_jwk_key_pair(),
+            "ES256K" => ES256K.generate_key_pair().unwrap().to_jwk_key_pair(),
+            "EdDSA" => EdDSA.generate_key_pair(EdCurve::Ed25519).unwrap().to_jwk_key_pair(),
+            other => panic!("{other} is a standard JWS row with no key here: add one"),
+        };
+        let mut public = pair.clone();
+        for member in ["d", "p", "q", "dp", "dq", "qi"] {
+            public.remove(member);
+        }
+        public.remove("alg");
+        macro_rules! both {
+            ($a:expr) => {
+                (Box::new($a.signer_from_jwk(&pair).unwrap()) as Box<dyn JwsSigner>, Box::new($a.verifier_from_jwk(&public).unwrap()) as Box<dyn JwsVerifier>)
+            };
+        }
+        let (signer, verifier) = match alg {
+            "RS256" => both!(RS256),
+            "RS384" => both!(RS384),
+            "RS512" => both!(RS512),
+            "PS256" => both!(PS256),
+            "PS384" => both!(PS384),
+            "PS512" => both!(PS512),
+            "ES256" => both!(ES256),
+            "ES384" => both!(ES384),
+            "ES512" => both!(ES512),
+            "ES256K" => both!(ES256K),
+            _ => both!(EdDSA),
+        };
+        (public, signer, verifier)
+    }
+
+    #[test]
+    fn this_crate_refuses_every_algorithm_the_table_gives_to_a_standard_library() {
+        let standard_rows: Vec<&str> = TABLE.iter().filter(|row| row.kind == Kind::Jws && row.provider == Provider::Standard).map(|row| row.id).collect();
+        assert!(!standard_rows.is_empty());
+        for alg in &standard_rows {
+            let (public, signer, verifier) = standard(alg);
+            let data = format!("signing input for {alg}");
+            let sig = signer.sign(data.as_bytes()).unwrap();
+            // The signature is good: josekit verifies it.
+            verifier.verify(data.as_bytes(), &sig).unwrap();
+            // This crate's own verifier does not, under any name it accepts.
+            for name in JWS_ASYMMETRIC {
+                if crate::cryptotable::provider(Kind::Jws, name) == Some(Provider::Standard) {
+                    assert!(!verify_jwk(public.as_ref(), name, data.as_bytes(), &sig), "{name} verified a {alg} signature");
+                }
+            }
+        }
+        // Every algorithm this crate accepts has a provider.
+        for alg in JWS_ASYMMETRIC {
+            assert!(crate::cryptotable::provider(Kind::Jws, alg).is_some(), "{alg} has no row");
+        }
+    }
+
+    #[test]
+    fn the_ed25519_name_is_still_this_crates_and_eddsa_is_not() {
+        let (public, signer, _) = standard("EdDSA");
+        let sig = signer.sign(b"m").unwrap();
+        assert!(verify_jwk(public.as_ref(), "Ed25519", b"m", &sig));
+        assert!(!verify_jwk(public.as_ref(), "Ed25519", b"other", &sig));
+        assert!(!verify_jwk(public.as_ref(), "EdDSA", b"m", &sig));
+    }
+
+    #[test]
+    fn a_composite_ecdsa_signature_must_be_minimal_der_or_exactly_r_and_s() {
+        let raw = der_ecdsa_signature(&[0x30, 6, 0x02, 1, 1, 0x02, 1, 2], 32).unwrap();
+        assert_eq!(raw[31], 1);
+        assert_eq!(raw[63], 2);
+        assert_eq!(raw.len(), 64);
+        // A leading zero that is not needed, a negative integer, trailing
+        // bytes, a long length form for a short length, an integer wider
+        // than the field.
+        assert!(der_ecdsa_signature(&[0x30, 7, 0x02, 2, 0, 1, 0x02, 1, 2], 32).is_none());
+        assert!(der_ecdsa_signature(&[0x30, 6, 0x02, 1, 0x81, 0x02, 1, 2], 32).is_none());
+        assert!(der_ecdsa_signature(&[0x30, 6, 0x02, 1, 1, 0x02, 1, 2, 0], 32).is_none());
+        assert!(der_ecdsa_signature(&[0x30, 0x81, 6, 0x02, 1, 1, 0x02, 1, 2], 32).is_none());
+        let mut wide = vec![0x30, 37, 0x02, 33];
+        wide.extend(std::iter::repeat_n(0x11, 33));
+        wide.extend([0x02, 1, 2]);
+        assert!(der_ecdsa_signature(&wide, 32).is_none());
     }
 }

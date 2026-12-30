@@ -30,7 +30,8 @@ x25519-dalek = { version = "3", features = ["static_secrets"] }
 # Pre-release like ed448-goldilocks, which it is built on; pinned exactly.
 x448 = "=0.14.0-pre.12"
 ed25519-dalek = "3"
-# Ed448, ES256K, ML-DSA, SLH-DSA and the composites (src/sigalg.rs). ed448-goldilocks
+# Ed448, ES256K, ML-DSA, SLH-DSA and the composites: signing (src/sigsign.rs)
+# and the post-quantum verification (src/sigalg.rs). ed448-goldilocks
 # is the only Ed448 implementation on the signature 3 / RustCrypto 0.14 generation and
 # is a pre-release, so it is pinned exactly.
 ed448-goldilocks = { version = "=0.14.0-pre.15", features = ["signing"] }

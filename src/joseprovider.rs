@@ -91,6 +91,18 @@ pub(crate) fn verify_compact_hmac(token: &str, secret: &[u8], alg: &str) -> bool
     josekit::jws::deserialize_compact(token, &*verifier).is_ok()
 }
 
+/// Whether `sig` over `data` (a JWS signing input) verifies with `jwk`
+/// under `alg`, through the provider `cryptotable.rs` names: the tests' way
+/// to check a signature of any algorithm.
+#[cfg(test)]
+pub(crate) fn verify_raw(jwk: &Map<String, Value>, alg: &str, data: &[u8], sig: &[u8]) -> bool {
+    let Some(row) = cryptotable::row(Kind::Jws, alg) else { return false };
+    match row.provider {
+        Provider::Standard => standard_verifier(jwk, row.id).is_some_and(|verifier| verifier.verify(data, sig).is_ok()),
+        Provider::Iya => sigalg::verify_jwk(jwk, row.id, data, sig),
+    }
+}
+
 fn standard_verifier(jwk: &Map<String, Value>, alg: &str) -> Option<Box<dyn JwsVerifier>> {
     let key = material(jwk)?;
     use josekit::jws::{EdDSA, ES256, ES256K, ES384, ES512, PS256, PS384, PS512, RS256, RS384, RS512};
