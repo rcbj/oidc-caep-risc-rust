@@ -1484,6 +1484,91 @@ fn an_account_wide_event_naming_a_session_ends_every_session_of_the_person() {
 }
 
 #[test]
+fn an_event_naming_only_a_session_reaches_owners_another_process_signed_in() {
+    let op = start_provider();
+    let tx = start_transmitter();
+    let backend = Arc::new(MemoryBackend::new(10_000, 0));
+    let store = Arc::new(EncryptedSessionStore::new(backend.clone(), shared_keys(), Lifetimes::default()));
+    let here = relying_party(op);
+    let there = relying_party(op);
+    here.set_session_store(Arc::new(EncryptedSessionStore::new(backend, shared_keys(), Lifetimes::default())));
+    there.set_session_store(store.clone());
+    let receiver = signals_receiver(tx, &here);
+    // Signed in by the other process only, so nothing here tracks them:
+    // olga at sid-olga, and olga again at another provider session.
+    let at_sid = sign_in(&there, "olga", "o1");
+    let mut elsewhere = at_sid.clone();
+    elsewhere.sid = "sid-elsewhere".into();
+    elsewhere.session_id = "o2".into();
+    for (kind, value) in [("sub", "olga"), ("sid", "sid-elsewhere")] {
+        store.index_session(kind, value, "o2").unwrap();
+    }
+    store.set("o2", elsewhere);
+    sign_in(&there, "pete", "p1");
+    assert_eq!(store.subjects_indexed("sid", "sid-olga"), vec!["olga".to_string()]);
+    deliver(tx, &format!("{RISC}account-disabled"), json!({"format": "complex", "session": {"format": "opaque", "id": "sid-olga"}}), json!({}), None);
+    receiver.poll_once().unwrap();
+    assert!(there.session("o1").is_none(), "the provider session's own");
+    assert!(there.session("o2").is_none(), "every session of its owner, found in the store");
+    assert!(there.session("p1").is_some(), "nobody else's");
+    receiver.stop();
+}
+
+#[test]
+fn a_revocation_of_one_person_leaves_anothers_sign_in_under_their_old_session_id() {
+    let op = start_provider();
+    let rp = relying_party(op);
+    let store = Arc::new(EncryptedSessionStore::new(Arc::new(MemoryBackend::new(100, 0)), shared_keys(), Lifetimes::default()));
+    rp.set_session_store(store.clone());
+    sign_in(&rp, "amy", "reused");
+    let first = store.created_at_ms("reused").unwrap();
+    thread::sleep(Duration::from_millis(5));
+    sign_in(&rp, "ben", "reused");
+    assert!(store.created_at_ms("reused").unwrap() > first, "a new sign-in under a used session id has a fresh sign-in time");
+    let event = format!("{RISC}account-disabled");
+    crate::ssf::revoke_in_store(&rp, &event, &HashMap::from([("person".to_string(), "amy".to_string())]), &[], None).unwrap();
+    crate::ssf::revoke_in_store(&rp, &format!("{CAEP}session-revoked"), &HashMap::from([("idpSession".to_string(), "sid-amy".to_string())]), &[], None).unwrap();
+    assert_eq!(rp.session("reused").map(|login| login.subject), Some("ben".to_string()), "amy's old rows do not reach ben's sign-in");
+    crate::ssf::revoke_in_store(&rp, &event, &HashMap::from([("person".to_string(), "ben".to_string())]), &[], None).unwrap();
+    assert!(rp.session("reused").is_none(), "ben's own row does");
+}
+
+#[test]
+fn with_the_absolute_lifetime_off_a_retry_is_kept_for_the_default_lifetime() {
+    let op = start_provider();
+    let tx = start_transmitter();
+    let mut config = json!({
+        "metadataUrl": format!("{}/.well-known/openid-configuration", op.url),
+        "clientId": CLIENT, "clientSecret": SECRET, "tokenEndpointAuthMethod": "client_secret_basic",
+        "redirectUri": "http://127.0.0.1/callback", "signals": false, "allowInsecure": true,
+    });
+    config["sessionAbsoluteLifetimeSec"] = json!(0);
+    let rp = Arc::new(RelyingParty::create(config.as_object().cloned().unwrap()).unwrap());
+    let store = Arc::new(FlakyIndexStore { inner: EncryptedSessionStore::new(Arc::new(MemoryBackend::default()), shared_keys(), Lifetimes::default()), down: std::sync::atomic::AtomicBool::new(true) });
+    rp.set_session_store(store);
+    let receiver = flaky_receiver(tx, &rp, Arc::new(Mutex::new(Vec::new())));
+    receiver.set_redelivery_bound_ms(0);
+    sign_in(&rp, "rex", "r1");
+    deliver(tx, &format!("{RISC}account-disabled"), json!({"format": "iss_sub", "iss": tx.url, "sub": "rex"}), json!({}), None);
+    let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+    receiver.poll_once().unwrap();
+    let after = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+    let expected = crate::token_cache::DEFAULT_ABSOLUTE_LIFETIME_SEC * 1000 + 60_000;
+    let deadlines = receiver.retry_deadlines_ms();
+    assert_eq!(deadlines.len(), 1);
+    assert!(deadlines[0] >= before + expected - 1_000 && deadlines[0] <= after + expected, "30 days + the bound + 60 s, not minutes: {} vs {}", deadlines[0] - before, expected);
+    receiver.stop();
+}
+
+#[test]
+fn a_signal_event_never_prints_the_sessions_it_ended() {
+    let event = crate::SignalEvent { event_type: "e".into(), payload: JsonMap::new(), subject: HashMap::from([("person".to_string(), "secret-sub".to_string())]), jti: "j1".into(), sessions: vec!["local-session-1".into()], ended: true, iat: None, txn: String::new() };
+    let printed = format!("{event:?}");
+    assert!(!printed.contains("local-session-1") && !printed.contains("secret-sub"), "{printed}");
+    assert!(printed.contains("1 redacted") && printed.contains("person"), "{printed}");
+}
+
+#[test]
 fn tokens_keys_and_secrets_are_never_printed() {
     let op = start_provider();
     let rp = relying_party(op);

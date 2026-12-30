@@ -1195,6 +1195,13 @@ impl SealedIndex {
         self.open_created(&self.sealed.slot("record", id)).map(|(_, _, created)| created)
     }
 
+    /// The marker of the record under `id`'s envelope, which every put
+    /// changes: a caller that saw it before a callback can tell whether the
+    /// record was put again meanwhile.
+    pub fn marker(&self, id: &str) -> Option<String> {
+        self.sealed.marker(&self.sealed.slot("record", id))
+    }
+
     /// The record under `id`.
     pub fn get(&self, id: &str) -> Option<Value> {
         self.open(&self.sealed.slot("record", id)).and_then(|(_, entry)| entry.get("r").cloned())

@@ -101,8 +101,8 @@ pub fn default_ending_events() -> Vec<String> {
 /// `cutoff_ms` (a retried removal): only sessions signed in at or before it.
 ///
 /// `owners`: for an account-wide event that names only a provider session,
-/// the people whose sessions carry it; every session of theirs ends, and the
-/// sessions at that provider session only when nobody owns one.
+/// the people whose sessions carry it (tracked here or listed in the store);
+/// every session of theirs ends, and every session at that provider session.
 pub(crate) fn revoke_in_store(rp: &RelyingParty, event_type: &str, subject: &HashMap<String, String>, owners: &[String], cutoff_ms: Option<u64>) -> Result<usize, String> {
     each_target(&index_targets(event_type, subject, owners), |kind, value| rp.remove_indexed_created_by(kind, value, cutoff_ms))
 }
@@ -127,10 +127,11 @@ fn index_targets(event_type: &str, subject: &HashMap<String, String>, owners: &[
         return Vec::new();
     }
     let Some(idp) = idp else { return Vec::new() };
-    if owners.is_empty() {
-        return one("sid", idp.clone());
-    }
-    owners.iter().map(|owner| ("sub".to_string(), owner.clone())).collect()
+    // The provider session's own sessions always, and every session of the
+    // people who own one there.
+    let mut targets = one("sid", idp.clone());
+    targets.extend(owners.iter().map(|owner| ("sub".to_string(), owner.clone())));
+    targets
 }
 
 // Every target is tried; the first error is reported at the end.
@@ -453,7 +454,7 @@ impl SessionIndex {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct SignalEvent {
     pub event_type: String,
     pub payload: JsonMap,
@@ -463,6 +464,24 @@ pub struct SignalEvent {
     pub ended: bool,
     pub iat: Option<f64>,
     pub txn: String,
+}
+
+/// Prints the event without the local session ids it ended, or the
+/// subject's values: only their count and kinds.
+impl std::fmt::Debug for SignalEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut kinds: Vec<&str> = self.subject.keys().map(String::as_str).collect();
+        kinds.sort_unstable();
+        f.debug_struct("SignalEvent")
+            .field("event_type", &self.event_type)
+            .field("jti", &self.jti)
+            .field("subject", &format_args!("[redacted: {}]", kinds.join(", ")))
+            .field("sessions", &format_args!("[{} redacted]", self.sessions.len()))
+            .field("ended", &self.ended)
+            .field("iat", &self.iat)
+            .field("txn", &self.txn)
+            .finish_non_exhaustive()
+    }
 }
 
 pub struct ReceiverOptions {
@@ -891,6 +910,10 @@ impl SignalsReceiver {
 
     /// For a test: how many removals are on the local retry list.
     #[cfg(test)]
+    pub(crate) fn retry_deadlines_ms(&self) -> Vec<u64> {
+        self.shared.lock().unwrap_or_else(|e| e.into_inner()).removals.list.iter().map(|item| item.deadline_ms).collect()
+    }
+
     pub(crate) fn retry_list_len(&self) -> usize {
         self.shared.lock().unwrap_or_else(|e| e.into_inner()).removals.list.len()
     }
@@ -1602,10 +1625,7 @@ impl Worker {
         // An account-wide event that names only a session: every session
         // of the people who own a session there, and that session's alone
         // when nobody does.
-        let owners: HashSet<String> = {
-            let index = self.index.lock().unwrap_or_else(|e| e.into_inner());
-            by_session.iter().filter_map(|local_id| index.sessions.get(local_id)).map(|session| map_str(session, "person")).filter(|p| !p.is_empty()).collect()
-        };
+        let owners: HashSet<String> = self.owners_of_session(event_type, subject).into_iter().collect();
         if owners.is_empty() {
             return by_session;
         }
@@ -1619,15 +1639,23 @@ impl Worker {
     }
 
     /// For an account-wide event that names only a provider session: the
-    /// people whose tracked sessions carry it.
+    /// people whose sessions carry it, tracked here or listed in the shared
+    /// store by any process.
     fn owners_of_session(&self, event_type: &str, subject: &HashMap<String, String>) -> Vec<String> {
         let named = |key: &str| subject.get(key).is_some_and(|v| !v.is_empty());
         if event_type == Event::get("sessionRevoked") || named("person") || named("email") || !named("idpSession") {
             return Vec::new();
         }
         let idp = subject.get("idpSession").cloned().unwrap_or_default();
-        let index = self.index.lock().unwrap_or_else(|e| e.into_inner());
-        let mut owners: Vec<String> = index.sessions.values().filter(|session| map_str(session, "idp_session") == idp).map(|session| map_str(session, "person")).filter(|p| !p.is_empty()).collect();
+        let mut owners: Vec<String> = {
+            let index = self.index.lock().unwrap_or_else(|e| e.into_inner());
+            index.sessions.values().filter(|session| map_str(session, "idp_session") == idp).map(|session| map_str(session, "person")).filter(|p| !p.is_empty()).collect()
+        };
+        // And the people the shared store lists there, signed in through
+        // any process.
+        if let Some(rp) = &self.relying_party {
+            owners.extend(rp.subjects_with_sid(&idp));
+        }
         owners.sort();
         owners.dedup();
         owners

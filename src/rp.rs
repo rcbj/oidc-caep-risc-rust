@@ -319,6 +319,13 @@ pub trait SessionStore: Send + Sync {
     fn remove_indexed_past_bound(&self, kind: &str, value: &str, cutoff_ms: u64, _marked: &[(String, String)]) -> Result<usize, String> {
         self.remove_indexed_created_by(kind, value, cutoff_ms)
     }
+
+    /// The subjects of the sessions listed under `kind`/`value` that this
+    /// process can open (every process sharing the store, not only this
+    /// one). The default knows none.
+    fn subjects_indexed(&self, _kind: &str, _value: &str) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// The most sign-ins `MemorySessionStore::default()` keeps (`sessionMaxEntries`).
@@ -403,6 +410,15 @@ impl EncryptedSessionStore {
                     if cutoff_ms.is_some_and(|cutoff| opened.created_at_ms > cutoff) {
                         continue;
                     }
+                    // A row left by an earlier sign-in in this slot (a reused
+                    // session id): the sign-in there now is another's, kept,
+                    // and only the stale row goes.
+                    if !Login::from_bytes(&opened.body).is_some_and(|login| Self::listed_under(&login, kind, value)) {
+                        if let Err(e) = self.index.index_remove(&index, member) {
+                            failed.get_or_insert(e.to_string());
+                        }
+                        continue;
+                    }
                     match self.sessions.delete_opened(member, &opened) {
                         Ok(true) => {
                             removed += 1;
@@ -443,6 +459,33 @@ impl EncryptedSessionStore {
         }
     }
 
+    // Whether a sign-in belongs under the index row `kind`/`value`.
+    fn listed_under(login: &Login, kind: &str, value: &str) -> bool {
+        match kind {
+            "sub" => login.subject == value,
+            "sid" => login.sid == value,
+            "sub-sid" => format!("{}\n{}", login.subject, login.sid) == value,
+            _ => true,
+        }
+    }
+
+    fn subjects(&self, kind: &str, value: &str) -> Vec<String> {
+        if value.is_empty() {
+            return Vec::new();
+        }
+        let Ok(members) = self.index.index_members(&self.index.slot(kind, value), &self.sessions) else { return Vec::new() };
+        let mut out: Vec<String> = members
+            .iter()
+            .filter_map(|member| self.sessions.try_peek(member).ok().flatten())
+            .filter_map(|opened| Login::from_bytes(&opened.body))
+            .filter(|login| Self::listed_under(login, kind, value) && !login.subject.is_empty())
+            .map(|login| login.subject.clone())
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
     fn unreadable(&self, kind: &str, value: &str) -> Option<Vec<(String, String)>> {
         if value.is_empty() {
             return Some(Vec::new());
@@ -458,11 +501,10 @@ impl SessionStore for EncryptedSessionStore {
     }
 
     fn set(&self, session_id: &str, login: Login) {
-        let slot = self.slot(session_id);
-        // A write over a live entry keeps its creation time (the absolute
-        // lifetime runs from the sign-in, not from the last refresh).
-        let created = self.sessions.read(&slot).map(|opened| opened.created_at_ms);
-        self.sessions.write(&slot, &login.to_bytes(), created);
+        // A set is a sign-in (complete_session): it gets a fresh creation
+        // time, even under a session id used before. A refresh writes back
+        // by compare_and_set, which keeps the sign-in's creation time.
+        self.sessions.write(&self.slot(session_id), &login.to_bytes(), None);
     }
 
     fn remove(&self, session_id: &str) {
@@ -523,6 +565,10 @@ impl SessionStore for EncryptedSessionStore {
 
     fn created_at_ms(&self, session_id: &str) -> Option<u64> {
         self.sessions.peek(&self.slot(session_id)).map(|opened| opened.created_at_ms)
+    }
+
+    fn subjects_indexed(&self, kind: &str, value: &str) -> Vec<String> {
+        self.subjects(kind, value)
     }
 }
 
@@ -645,6 +691,10 @@ impl SessionStore for MemorySessionStore {
 
     fn remove_indexed_past_bound(&self, kind: &str, value: &str, cutoff_ms: u64, marked: &[(String, String)]) -> Result<usize, String> {
         self.sealed.remove_indexed_past_bound(kind, value, cutoff_ms, marked)
+    }
+
+    fn subjects_indexed(&self, kind: &str, value: &str) -> Vec<String> {
+        self.sealed.subjects_indexed(kind, value)
     }
 }
 
@@ -1073,9 +1123,20 @@ impl RelyingParty {
         }
     }
 
-    /// The absolute session lifetime this relying party configures, in ms.
+    /// The absolute session lifetime this relying party configures, in ms;
+    /// with it off (0), the default (30 days), which still bounds how long a
+    /// retried removal can matter.
     pub(crate) fn absolute_lifetime_ms(&self) -> u64 {
-        session_lifetimes(&self.config).absolute_sec.saturating_mul(1000)
+        match session_lifetimes(&self.config).absolute_sec {
+            0 => crate::token_cache::DEFAULT_ABSOLUTE_LIFETIME_SEC.saturating_mul(1000),
+            sec => sec.saturating_mul(1000),
+        }
+    }
+
+    /// The subjects of the sessions the store lists under a provider session
+    /// (`sid`), from every process sharing it.
+    pub(crate) fn subjects_with_sid(&self, sid: &str) -> Vec<String> {
+        self.store().subjects_indexed("sid", sid)
     }
 
     /// The entries under `kind`/`value` this process cannot open, with their
