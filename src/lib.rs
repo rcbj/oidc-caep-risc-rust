@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Iya CyberSecurity Solutions, LLC
 // SPDX-License-Identifier: MIT
 
+pub mod agent;
 #[cfg(feature = "tokio")]
 mod async_api;
 mod b64;
@@ -26,6 +27,7 @@ mod tlsprovider;
 pub mod token_cache;
 mod value;
 
+pub use agent::{Agent, AgentError, AgentErrorKind, AgentOptions, AgentTransaction, ActingFor, Approval, ApprovalWait, CancelWait, Demand, Service, ServiceClient};
 pub use b64::{b64url_decode, b64url_encode};
 pub use config::{apply_defaults, check_redirect, is_loopback, read_config_file, resolve_config, Resolved};
 pub use discovery::DEFAULT_SCOPES;

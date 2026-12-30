@@ -246,7 +246,7 @@ pub fn resolve_config(raw: &JsonMap, base_dir: &str) -> Result<Resolved, OidcErr
     if let Some(alg) = raw.get("idTokenSignedResponseAlg").filter(|v| !v.is_null()).map(sprint).filter(|v| !v.is_empty()) {
         out.insert("idTokenSignedResponseAlg".into(), Value::String(alg));
     }
-    for key in ["par", "dpop", "idTokenSigningAlgs", "requireIdTokenTypAndAtHash", "acrValues", "clockToleranceSec", "maxIdTokenAgeSec", "sessionMaxEntries", "sessionTtlSec", "sessionIdleTimeoutSec", "sessionAbsoluteLifetimeSec", "pep", "dpopAlg", "allowCbcJwe"] {
+    for key in ["par", "dpop", "idTokenSigningAlgs", "requireIdTokenTypAndAtHash", "acrValues", "resource", "clockToleranceSec", "maxIdTokenAgeSec", "sessionMaxEntries", "sessionTtlSec", "sessionIdleTimeoutSec", "sessionAbsoluteLifetimeSec", "pep", "dpopAlg", "allowCbcJwe"] {
         if let Some(value) = raw.get(key).filter(|v| !v.is_null()) {
             out.insert(key.into(), value.clone());
         }
@@ -367,6 +367,14 @@ pub fn apply_defaults(config: &mut JsonMap) -> Result<(), OidcError> {
         }
         Some(Value::Bool(_)) => {}
         Some(_) => return Err(OidcError::new("config", "requireIdTokenTypAndAtHash must be true or false")),
+    }
+    // RFC 8707 section 2: what the sign-in's access token is for.
+    let resource = config.remove("resource").filter(|v| !v.is_null()).map(|v| sprint(&v).trim().to_string()).unwrap_or_default();
+    if !resource.is_empty() {
+        if !url::Url::parse(&resource).is_ok_and(|uri| uri.fragment().is_none()) {
+            return Err(OidcError::new("config", "resource must be an absolute URI without a fragment"));
+        }
+        config.insert("resource".into(), Value::String(resource));
     }
     if let Some(value) = config.get("acrValues").filter(|v| !v.is_null()).cloned() {
         let list = words(&value).ok_or_else(|| OidcError::new("config", "acrValues must be a string or a list of strings"))?;

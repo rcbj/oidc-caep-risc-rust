@@ -115,7 +115,7 @@ fn sign_raw(alg: &str, input: &[u8]) -> Vec<u8> {
     }
 }
 
-fn sign_jwt(alg: &str, typ: Option<&str>, payload: &Value) -> String {
+pub(crate) fn sign_jwt(alg: &str, typ: Option<&str>, payload: &Value) -> String {
     let mut header = json!({"alg": alg, "kid": kid_for(alg)});
     if let Some(typ) = typ {
         header["typ"] = json!(typ);
@@ -138,7 +138,8 @@ pub(crate) struct OpCfg {
     at_hash: bool,
     acr: Option<String>,
     iat_offset: i64,
-    expires_in: i64,
+    pub(crate) expires_in: i64,
+    pub(crate) id_token_life: i64,
     nonce_as: bool,
     nonce_rs: bool,
     nonce_never_satisfied: bool,
@@ -165,6 +166,7 @@ impl Default for OpCfg {
             acr: None,
             iat_offset: 0,
             expires_in: 300,
+            id_token_life: 300,
             nonce_as: false,
             nonce_rs: false,
             nonce_never_satisfied: false,
@@ -190,9 +192,13 @@ struct Seen {
     proof_jkt: Option<String>,
 }
 
+/// What answers the grants this stub has no answer for (`src/agent/agent_test.rs`).
+pub(crate) type GrantHook = Arc<dyn Fn(&Req, &str) -> (u16, Value) + Send + Sync>;
+
 pub(crate) struct Op {
-    url: String,
-    cfg: Mutex<OpCfg>,
+    pub(crate) url: String,
+    pub(crate) hook: Mutex<Option<GrantHook>>,
+    pub(crate) cfg: Mutex<OpCfg>,
     codes: Mutex<HashMap<String, HashMap<String, String>>>,
     refresh: Mutex<HashMap<String, HashMap<String, String>>>,
     access: Mutex<HashMap<String, (Value, String)>>,
@@ -223,6 +229,7 @@ pub(crate) fn start_op(cfg: OpCfg) -> &'static Op {
     let port = listener.local_addr().unwrap().port();
     let op: &'static Op = Box::leak(Box::new(Op {
         url: format!("http://127.0.0.1:{port}"),
+        hook: Mutex::new(None),
         cfg: Mutex::new(cfg),
         codes: Mutex::new(HashMap::new()),
         refresh: Mutex::new(HashMap::new()),
@@ -413,7 +420,11 @@ fn op_token(op: &Op, cfg: &OpCfg, req: &Req, jkt: &str) -> (u16, Vec<(String, St
             }
             json_res(200, mint(op, cfg, &row, jkt, &token_type))
         }
-        _ => json_res(400, json!({"error": "unsupported_grant_type"})),
+        _ => {
+            let hook = op.hook.lock().unwrap().clone();
+            let (status, body) = hook.map_or_else(|| (400, json!({"error": "unsupported_grant_type"})), |hook| hook(req, jkt));
+            json_res(status, body)
+        }
     }
 }
 
@@ -422,7 +433,7 @@ fn mint(op: &Op, cfg: &OpCfg, row: &HashMap<String, String>, jkt: &str, token_ty
     let refresh = format!("rt-{}", rand::random::<u64>());
     let subject = cfg.subject.clone().unwrap_or_else(|| "user-1".into());
     let mut payload = json!({
-        "iss": op.url, "sub": subject, "aud": CLIENT, "exp": now() + 300, "iat": now() + cfg.iat_offset,
+        "iss": op.url, "sub": subject, "aud": CLIENT, "exp": now() + cfg.id_token_life, "iat": now() + cfg.iat_offset,
         "email": format!("{subject}@example.com"), "email_verified": true, "sid": "sid-1"
     });
     if !row.get("nonce").map(String::is_empty).unwrap_or(true) {
@@ -465,7 +476,7 @@ pub(crate) fn rp_for(op: &Op, over: Value) -> RelyingParty {
     RelyingParty::create(base(op, over)).unwrap()
 }
 
-fn browse(rp: &RelyingParty, opts: AuthorizeOptions) -> (Transaction, HashMap<String, String>) {
+pub(crate) fn browse(rp: &RelyingParty, opts: AuthorizeOptions) -> (Transaction, HashMap<String, String>) {
     let txn = rp.authorize_options(opts).unwrap();
     let (_, location) = manual(&txn.url);
     assert!(!location.is_empty(), "the provider did not redirect: {}", txn.url);

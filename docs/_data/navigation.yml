@@ -6,6 +6,7 @@
     - { title: Signature and encryption algorithms, url: /algorithms.html }
     - { title: Using the iya-sts Remote PEP, url: /remote-pep.html }
     - { title: Token cache security, url: /token-cache.html }
+    - { title: AI agents, url: /agents.html }
 
 - section: Source
   items:

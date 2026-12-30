@@ -124,6 +124,15 @@ A `SignalsReceiver` built with `relying_party` removes the affected entries thro
 - An account-wide event that names `{user, session}` ends every session of the person. Only CAEP `session-revoked` is narrowed to the session it names. An email is matched only when verified: the library keeps a person's email only when `email_verified` is the boolean `true`, and an email an application passes to `track` must be a verified one. An account-wide event that names only a session ends every session at that provider session and every session of the people who own one there, whether this receiver tracks them or another process signed them in (their subjects are read from the store's `sid` index).
 - A SET ends only sessions signed in at or before min(its `iat`, its arrival) plus 60 seconds, so a late SET does not end a newer sign-in. The sign-in time is kept when a session is tracked again or refreshed, and is sealed with the record; a session whose sign-in time is unknown counts as covered. An `iat` that is not a finite, positive time is treated as absent (the arrival is used). A bare opaque subject is the person's `sub`.
 
+## What an agent keeps
+
+An [`Agent`](agents.md) keeps two more kinds of entry, both short-lived, in a cache of its own (`src/agent/cache.rs`). They are sealed the same way, in the namespace `oidc-caep-risc/agent`, so an entry of one cache never opens in the other.
+
+- **The access token for one service**, for at most 15 minutes (`AgentOptions::keep_sec`) and never past its own lifetime.
+- **An identity assertion whose transaction waits for a person**, until it is spent or expires.
+
+The access token of an approved transaction is good for one call and is never kept. An entry's slot is derived from the sign-in it came from, so when that session ends or is replaced, nothing leads to the entry any more. By default the entries are in this process's memory under a random key. `AgentOptions::store` takes a shared backend with its keys.
+
 ## Accepted limits
 
 - **Seals per key.** Every write is AES-256-GCM under a fresh random 96-bit nonce, which is safe for about 2^32 seals under one key. A sign-in's last-used time is written back at most once a minute (`LAST_USED_WRITE_INTERVAL_MS`), so a busy store shared under one `StaticKeyProvider` key re-seals every active entry each minute. Rotate `current()` (put a new key first) well before a key has sealed 2^32 entries; the process key of the default provider lives only as long as the process.
