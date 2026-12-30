@@ -238,7 +238,7 @@ impl HttpUrl {
     /// The path's segments, split at each `/` after the first, each as
     /// written (still percent-encoded).
     pub fn path_segments(&self) -> impl Iterator<Item = &str> {
-        self.path[1..].split('/')
+        self.path.strip_prefix('/').unwrap_or(&self.path).split('/')
     }
 
     /// The query without its `?`; `Some("")` for a URL ending in `?`.
@@ -387,8 +387,12 @@ pub fn without_userinfo(raw: &str) -> Option<String> {
     let (prefix, rest) = match raw.strip_prefix("//") {
         Some(rest) => ("//", rest),
         None => {
+            // scheme_of ends at the first `:`, so `scheme.len()` is its
+            // index; the prefix is taken from what is left, so no slice
+            // can run past the end or into a character.
             let scheme = scheme_of(raw)?;
-            (&raw[..scheme.len() + 3], raw[scheme.len()..].strip_prefix("://")?)
+            let rest = raw[scheme.len()..].strip_prefix("://")?;
+            (&raw[..raw.len() - rest.len()], rest)
         }
     };
     let end = rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len());
@@ -410,7 +414,8 @@ pub fn is_absolute_uri_without_fragment(raw: &str) -> bool {
     if !raw.bytes().all(|b| b.is_ascii_graphic() && !b"\"<>\\^`{|}#[]".contains(&b)) {
         return false;
     }
-    match raw[scheme.len() + 1..].strip_prefix("//") {
+    let after_scheme = raw.split_once(':').map_or("", |(_, rest)| rest);
+    match after_scheme.strip_prefix("//") {
         Some(rest) => other_authority_is_valid(&rest[..rest.find(['/', '?']).unwrap_or(rest.len())]),
         None => true,
     }
@@ -1213,6 +1218,10 @@ mod tests {
         for input in ["https://example.com/a@b", "https://example.com/?a@b", "https://example.com/#a@b", "mailto:a@b", "/a@b", "/login?next=https://u@h.example/", "?next=https://u@h.example/", "#https://u@h.example/", "next/https://u@h", "a?b=c://u@h", "https://example.com\\u@evil.example/"] {
             assert_eq!(without_userinfo(input), None, "{input}");
         }
+        // A scheme with too little after it is no authority, and no panic.
+        for input in ["https:", "https:/", "x:", "a:b", "ab:/", "a:x\u{e9}", "a:\u{e9}", "a:/\u{e9}", "h:/\u{1F600}"] {
+            assert_eq!(without_userinfo(input), None, "{input}");
+        }
         // A network-path reference has an authority, and the same reading.
         assert_eq!(without_userinfo("//u:p@h.example:8443/p").as_deref(), Some("//h.example:8443/p"));
         // The scheme is kept as written; the authority ends at a backslash.
@@ -1256,6 +1265,78 @@ mod tests {
         for uri in accepted {
             assert!(is_absolute_uri_without_fragment(uri), "{uri}");
             assert!(url::Url::parse(uri).is_ok(), "url refuses {uri}");
+        }
+    }
+    /// Every function here takes any string without panicking: each slice
+    /// lands on a character boundary and inside the string. Short strings
+    /// over the characters that end or split something, every one with a
+    /// multibyte character at each offset, and generated longer ones.
+    #[test]
+    fn no_function_panics_on_any_input() {
+        const ALPHABET: &[&str] = &[":", "/", "@", "?", "#", "[", "]", "%", "\\", ".", "a", "0", "\u{e9}", "\u{1F600}", " ", "\u{0}"];
+        let mut inputs: Vec<String> = vec![String::new()];
+        for a in ALPHABET {
+            inputs.push(a.to_string());
+            for b in ALPHABET {
+                inputs.push(format!("{a}{b}"));
+                for c in ALPHABET {
+                    inputs.push(format!("{a}{b}{c}"));
+                }
+            }
+        }
+        let bases = ["https:", "https:/", "https://", "https://h", "https://u@h:1/p?q#f", "http://[::1]:80/a%2", "a:b", "foo://a@:", "x=%4&y=%e9%", "//u@h"];
+        for base in bases {
+            let chars: Vec<char> = base.chars().collect();
+            for at in 0..=chars.len() {
+                for wide in ['\u{e9}', '\u{20AC}', '\u{1F600}'] {
+                    let mut text: String = chars[..at].iter().collect();
+                    text.push(wide);
+                    text.extend(&chars[at..]);
+                    inputs.push(text);
+                }
+            }
+            inputs.push(base.to_string());
+        }
+        let mut state: u64 = 0x2545_F491_4F6C_DD1D;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..5_000 {
+            let mut text = String::new();
+            for _ in 0..(next() % 14) {
+                text.push_str(ALPHABET[(next() % ALPHABET.len() as u64) as usize]);
+            }
+            inputs.push(format!("https://{text}"));
+            inputs.push(text);
+        }
+        let bases: Vec<HttpUrl> = ["https://example.com/a/b?q=1#f", "http://[::1]:8080/", "https://example.com"].iter().map(|raw| HttpUrl::parse(raw).unwrap()).collect();
+        for input in &inputs {
+            let input = input.as_str();
+            let _ = scheme_of(input);
+            let _ = without_userinfo(input);
+            let _ = is_absolute_uri_without_fragment(input);
+            let _ = form_encode(input);
+            let _ = form_decode(input);
+            let _ = form_serialize([(input, input)]);
+            let _ = Host::parse(input);
+            let _ = input.parse::<HttpUrl>();
+            if let Ok(url) = HttpUrl::parse(input) {
+                let _ = (url.path_segments().count(), url.query_pairs(), url.origin(), url.host_str(), url.port_or_default());
+            }
+            for base in &bases {
+                let _ = base.join(input);
+                let mut url = base.clone();
+                let _ = url.set_host(input);
+                let _ = url.set_scheme(input);
+                url.set_path(input);
+                url.set_query(Some(input));
+                url.set_fragment(Some(input));
+                url.append_pair(input, input);
+                let _ = (url.as_str().len(), url.path_segments().count(), url.query_pairs());
+            }
         }
     }
 }
