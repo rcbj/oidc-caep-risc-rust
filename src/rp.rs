@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Iya CyberSecurity Solutions, LLC
 // SPDX-License-Identifier: MIT
 
+use crate::http_url::HttpUrl;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::atomic::AtomicBool;
@@ -127,10 +128,9 @@ pub(crate) fn apply_client_auth(config: &JsonMap, key: Option<&ClientKey>, body:
 }
 
 fn with_query(base: &str, params: &HashMap<String, String>, order: &[String]) -> String {
-    let mut parts = url::Url::parse(base).unwrap_or_else(|_| url::Url::parse("http://invalid/").unwrap());
-    if parts.path().is_empty() {
-        parts.set_path("/");
-    }
+    let Ok(mut parts) = HttpUrl::parse(base).or_else(|_| HttpUrl::parse("http://invalid/")) else {
+        return String::new();
+    };
     parts.set_query(Some(&form_body(params, order)));
     parts.set_fragment(None);
     parts.to_string()
