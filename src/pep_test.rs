@@ -389,6 +389,35 @@ fn the_peps_stream_state_follows_the_polls() {
     assert_eq!(pep.status().event_stream, crate::pep::EventStream::Down);
 }
 
+/// A poll still in flight when `stop` is called reports nothing when it
+/// finishes: the PEP is left `down`. The poll thread's first poll is held,
+/// once the transmitter has answered, until `stop` has been called, which is
+/// the order a slow transmitter produces by chance.
+#[test]
+fn a_poll_that_finishes_after_stop_leaves_the_stream_down() {
+    let pdp = start_pdp();
+    let tx = start_transmitter();
+    let op = crate::profile_test::start_op(crate::profile_test::dpop_cfg());
+    let rp = Arc::new(crate::profile_test::rp_for(op, json!({"pep": pep_section(pdp, "polls", json!({"permitCacheMs": 30000}))})));
+    let receiver = SignalsReceiver::new(&tx.url, Arc::new(|_, _| {}), ReceiverOptions { relying_party: Some(Arc::clone(&rp)), poll_interval_ms: 60_000, ..ReceiverOptions::default() }).unwrap();
+    let pep = rp.pep().cloned().unwrap();
+    let hold = receiver.hold_next_poll();
+    receiver.start().unwrap();
+    assert_eq!(pep.status().event_stream, crate::pep::EventStream::Requested);
+    // The poll thread's first poll has its answer and waits for the stop.
+    hold.wait_until_held();
+    receiver.stop();
+    assert_eq!(pep.status().event_stream, crate::pep::EventStream::Down, "a poll that finished after stop reported the stream up");
+    assert!(!receiver.health().running);
+    assert_eq!(receiver.health().polls, 1, "the held poll finished and was recorded");
+
+    // A new start after that stop reports the stream again.
+    receiver.start().unwrap();
+    assert_eq!(pep.status().event_stream, crate::pep::EventStream::Requested);
+    receiver.stop();
+    assert_eq!(pep.status().event_stream, crate::pep::EventStream::Down);
+}
+
 #[cfg(feature = "local")]
 #[test]
 fn local_mode_fails_closed_then_decides_in_process() {

@@ -617,6 +617,11 @@ struct Shared {
     keys: Vec<JsonMap>,
     keys_at: f64,
     running: bool,
+    /// Counts the starts and stops. A poll remembers the one it began in and
+    /// reports a stream state only if it is still the current one and the
+    /// receiver is running, so a poll that finishes after `stop` (or after a
+    /// stop and a new start) never overwrites the `down` that `stop` reported.
+    generation: u64,
     ack: Vec<String>,
     errs: Map<String, Value>,
     handlers: HashMap<String, Vec<Arc<dyn Fn(SignalEvent) + Send + Sync>>>,
@@ -627,6 +632,28 @@ struct Shared {
     /// known: a failed poll reports `down`, and the next good one this.
     #[cfg(feature = "pep")]
     pep_stream: Option<crate::pep::EventStream>,
+    /// For a test: holds the next poll, after the transmitter answered and
+    /// before it is recorded, until `stop` has been called.
+    #[cfg(test)]
+    poll_hold: Option<Arc<PollHold>>,
+}
+
+/// For a test: a poll held until `stop` (see `SignalsReceiver::hold_next_poll`).
+#[cfg(test)]
+pub(crate) struct PollHold {
+    held: Mutex<bool>,
+    wake: Condvar,
+}
+
+#[cfg(test)]
+impl PollHold {
+    /// Waits until the held poll has reached the hold.
+    pub(crate) fn wait_until_held(&self) {
+        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        while !*held {
+            held = self.wake.wait(held).unwrap_or_else(|e| e.into_inner());
+        }
+    }
 }
 
 /// Tells the relying party's PEP what its event stream is doing, so its
@@ -730,6 +757,7 @@ impl SignalsReceiver {
                 keys: Vec::new(),
                 keys_at: 0.0,
                 running: false,
+                generation: 0,
                 ack: Vec::new(),
                 errs: Map::new(),
                 handlers,
@@ -738,6 +766,8 @@ impl SignalsReceiver {
                 removals: Removals::default(),
                 #[cfg(feature = "pep")]
                 pep_stream: None,
+                #[cfg(test)]
+                poll_hold: None,
                 health: ReceiverHealth { poll_interval_ms: poll, ..ReceiverHealth::default() },
             })),
             stop: Arc::new((Mutex::new(false), Condvar::new())),
@@ -847,11 +877,13 @@ impl SignalsReceiver {
             shared.health.stream_id = map_str(&stream, "stream_id");
             shared.stream = Some(stream);
             shared.running = true;
+            shared.generation += 1;
             shared.health.running = true;
             shared.health.started_at = Some(now_sec());
         }
         *self.stop.0.lock().unwrap_or_else(|e| e.into_inner()) = false;
         let worker = self.worker();
+        let generation = self.shared.lock().unwrap_or_else(|e| e.into_inner()).generation;
         // A transmitter narrows a stream that names subjects to those
         // subjects (iya-sts under default_subjects ALL; SSF 1.0 8.1.3), and
         // pep-policies-changed is about the application the PEP is embedded
@@ -868,7 +900,7 @@ impl SignalsReceiver {
         for session in &tracked {
             worker.reconcile_subject(session);
         }
-        let handle = thread::spawn(move || worker.loop_poll());
+        let handle = thread::spawn(move || worker.loop_poll(generation));
         *self.thread.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
         Ok(())
     }
@@ -876,16 +908,26 @@ impl SignalsReceiver {
     /// Stops polling and waits until the background poll has finished. The poll
     /// thread is woken at once; only a transmitter call already in flight is waited
     /// for (at most the HTTP timeout, 15 s).
+    ///
+    /// The PEP is told `down` here, and nothing after this reports anything
+    /// else: a poll still in flight (on the poll thread, or one an application
+    /// started with `poll_once`) reports a stream state only under the same
+    /// lock, only while running and only in the generation it began in.
     pub fn stop(&self) {
         let _one = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         {
             let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            if shared.running {
+                shared.generation += 1;
+            }
             shared.running = false;
             shared.health.running = false;
+            // A stopped receiver hears nothing: the PEP polls from now on.
+            // Reported under the lock record_poll reports under, so no poll
+            // can report between the two lines above and this one.
+            #[cfg(feature = "pep")]
+            report_pep_stream(self.relying_party.as_ref(), crate::pep::EventStream::Down);
         }
-        // A stopped receiver hears nothing: the PEP polls from now on.
-        #[cfg(feature = "pep")]
-        report_pep_stream(self.relying_party.as_ref(), crate::pep::EventStream::Down);
         {
             let (flag, wake) = &*self.stop;
             *flag.lock().unwrap_or_else(|e| e.into_inner()) = true;
@@ -905,6 +947,15 @@ impl SignalsReceiver {
 
     pub fn poll_once(&self) -> Result<bool, OidcError> {
         self.worker().poll_once()
+    }
+
+    /// For a test: the next poll is held, once the transmitter has answered
+    /// and before it is recorded, until `stop` has been called.
+    #[cfg(test)]
+    pub(crate) fn hold_next_poll(&self) -> Arc<PollHold> {
+        let hold = Arc::new(PollHold { held: Mutex::new(false), wake: Condvar::new() });
+        self.shared.lock().unwrap_or_else(|e| e.into_inner()).poll_hold = Some(Arc::clone(&hold));
+        hold
     }
 
     /// For a test: the redelivery bound, in ms.
@@ -1117,10 +1168,16 @@ impl Worker {
         false
     }
 
-    fn loop_poll(&self) {
+    /// Polls until `stop`. `generation` is the start this thread belongs to:
+    /// a thread a stop gave up waiting for leaves when it sees a later one,
+    /// rather than polling beside the thread of a new start.
+    fn loop_poll(&self, generation: u64) {
+        let current = |worker: &Worker| {
+            let shared = worker.shared.lock().unwrap_or_else(|e| e.into_inner());
+            shared.running && shared.generation == generation
+        };
         loop {
-            let running = self.shared.lock().unwrap_or_else(|e| e.into_inner()).running;
-            if !running {
+            if !current(self) {
                 return;
             }
             let polled = self.poll_once();
@@ -1133,7 +1190,7 @@ impl Worker {
                     delay = (self.poll_ms * 4).min(60_000);
                 }
             }
-            if !self.shared.lock().unwrap_or_else(|e| e.into_inner()).running {
+            if !current(self) {
                 return;
             }
             // Sleeps until the delay has passed or `stop` wakes it.
@@ -1196,8 +1253,11 @@ impl Worker {
                 }
             }
             let mut release = Release(Arc::clone(&flight), None);
+            let generation = self.shared.lock().unwrap_or_else(|e| e.into_inner()).generation;
             let result = self.poll_now();
-            self.record_poll(&result);
+            #[cfg(test)]
+            self.hold_until_stop();
+            self.record_poll(&result, generation);
             release.1 = Some(result.as_ref().map(|more| *more).map_err(|err| err.message.clone()));
             drop(release);
             return (result, true);
@@ -1213,7 +1273,27 @@ impl Worker {
         (result, false)
     }
 
-    fn record_poll(&self, result: &Result<bool, OidcError>) {
+    /// For a test: waits, if `hold_next_poll` asked for it, until `stop` has
+    /// been called.
+    #[cfg(test)]
+    fn hold_until_stop(&self) {
+        let Some(hold) = self.shared.lock().unwrap_or_else(|e| e.into_inner()).poll_hold.take() else {
+            return;
+        };
+        *hold.held.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        hold.wake.notify_all();
+        let (flag, wake) = &*self.stop;
+        let mut stopped = flag.lock().unwrap_or_else(|e| e.into_inner());
+        while !*stopped {
+            stopped = wake.wait(stopped).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    /// Records a poll in `health()`, and tells the PEP what the stream is
+    /// doing if the receiver is still running in the generation the poll
+    /// began in (`generation`); a poll that finishes after `stop` reports
+    /// nothing to the PEP.
+    fn record_poll(&self, result: &Result<bool, OidcError>, generation: u64) {
         let now = now_sec();
         let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
         let health = &mut shared.health;
@@ -1234,14 +1314,17 @@ impl Worker {
         // The PEP's view of the stream follows the polls: down while they
         // fail (it polls its own policies instead), and what the stream
         // carries again once one succeeds.
+        // Reported under the lock, which `stop` reports `down` under, so
+        // the two cannot interleave; set_event_stream only sets a value.
         #[cfg(feature = "pep")]
-        {
+        if shared.running && shared.generation == generation {
             let state = if result.is_ok() { shared.pep_stream } else { Some(crate::pep::EventStream::Down) };
-            drop(shared);
             if let Some(state) = state {
                 report_pep_stream(self.relying_party.as_ref(), state);
             }
         }
+        #[cfg(not(feature = "pep"))]
+        let _ = generation;
     }
 
     fn poll_now(&self) -> Result<bool, OidcError> {

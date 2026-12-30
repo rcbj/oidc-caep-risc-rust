@@ -763,6 +763,46 @@ struct TokenResponse {
     scope: String,
 }
 
+/// Who a form is sent as: the client's settings and key, and the issuer of the
+/// authorization server it authenticates at (`private_key_jwt`'s `aud`).
+pub(crate) struct FormClient<'a> {
+    pub(crate) config: &'a JsonMap,
+    pub(crate) key: Option<&'a ClientKey>,
+    pub(crate) audience: &'a str,
+}
+
+/// What a token endpoint answered when it issued nothing.
+pub(crate) struct Refusal {
+    pub(crate) error: OidcError,
+    /// The error document (`interval`, `acr_values`, `error_uri`, ...).
+    pub(crate) document: JsonMap,
+    /// The HTTP status; 0 when there was no answer.
+    pub(crate) status: u16,
+    pub(crate) retry_after_sec: Option<u64>,
+}
+
+impl From<OidcError> for Refusal {
+    fn from(error: OidcError) -> Self {
+        Self { error, document: JsonMap::new(), status: 0, retry_after_sec: None }
+    }
+}
+
+/// The token type an access token must have come with.
+pub(crate) fn check_token_type(token_type: &str, proof_sent: bool) -> Result<(), OidcError> {
+    // RFC 9449 section 5: a proof was sent, so the token must be DPoP-bound; none was
+    // sent, so it must be a Bearer token.
+    if proof_sent && !token_type.eq_ignore_ascii_case("dpop") {
+        return Err(OidcError::new("protocol", format!("this client sent a DPoP proof and the provider returned token_type {token_type}, not DPoP")));
+    }
+    if !proof_sent && token_type.eq_ignore_ascii_case("dpop") {
+        return Err(OidcError::new("protocol", "the provider returned a DPoP token; this client sent no DPoP proof and asked for a Bearer token"));
+    }
+    if !proof_sent && !token_type.eq_ignore_ascii_case("bearer") {
+        return Err(OidcError::new("protocol", format!("the token response token_type is {token_type}")));
+    }
+    Ok(())
+}
+
 /// A confidential OpenID Connect client.
 pub struct RelyingParty {
     config: JsonMap,
@@ -1222,6 +1262,11 @@ impl RelyingParty {
             params.insert("acr_values".into(), acr_values.clone());
             order.push("acr_values".into());
         }
+        let resource = map_str(&self.config, "resource");
+        if !resource.is_empty() {
+            params.insert("resource".into(), resource);
+            order.push("resource".into());
+        }
         if let Some(dpop) = &self.dpop {
             params.insert("dpop_jkt".into(), dpop.jkt().to_string());
             order.push("dpop_jkt".into());
@@ -1500,17 +1545,7 @@ impl RelyingParty {
         if token_type.is_empty() {
             return Err(OidcError::new("protocol", "the token response has no token_type"));
         }
-        // RFC 9449 section 5: a proof was sent, so the token must be DPoP-bound; none was
-        // sent, so it must be a Bearer token.
-        if proof_sent && !token_type.eq_ignore_ascii_case("dpop") {
-            return Err(OidcError::new("protocol", format!("this client sent a DPoP proof and the provider returned token_type {token_type}, not DPoP")));
-        }
-        if !proof_sent && token_type.eq_ignore_ascii_case("dpop") {
-            return Err(OidcError::new("protocol", "the provider returned a DPoP token; this client sent no DPoP proof and asked for a Bearer token"));
-        }
-        if !proof_sent && !token_type.eq_ignore_ascii_case("bearer") {
-            return Err(OidcError::new("protocol", format!("the token response token_type is {token_type}")));
-        }
+        check_token_type(&token_type, proof_sent)?;
         Ok(TokenResponse {
             access_token: access,
             token_type,
@@ -1530,35 +1565,42 @@ impl RelyingParty {
                 order.push(key.clone());
             }
         }
+        let fields: Vec<(String, String)> = order.iter().filter_map(|name| body.get(name).map(|value| (name.clone(), value.clone()))).collect();
+        let issuer = map_str(&self.metadata, "issuer");
+        let client = FormClient { config: &self.config, key: self.key.as_ref(), audience: &issuer };
+        self.post_fields(endpoint, &client, &fields).map_err(|refusal| refusal.error)
+    }
+
+    /// `post_form` as any client at any authorization server, with fields that
+    /// may repeat (RFC 8693's `audience` and `resource`). A refusal keeps the
+    /// error document, for the members an `OidcError` has no place for.
+    pub(crate) fn post_fields(&self, endpoint: &str, client: &FormClient<'_>, fields: &[(String, String)]) -> Result<(JsonMap, bool), Refusal> {
         let mut attempt = 0;
         loop {
             attempt += 1;
-            let mut fields = body.clone();
+            let mut auth = HashMap::new();
             let mut headers = vec![("accept".into(), "application/json".into()), ("content-type".into(), "application/x-www-form-urlencoded".into())];
             // A fresh client assertion (and jti) on every attempt.
-            apply_client_auth(&self.config, self.key.as_ref(), &mut fields, &mut headers, &map_str(&self.metadata, "issuer"))?;
+            apply_client_auth(client.config, client.key, &mut auth, &mut headers, client.audience)?;
             if let Some(dpop) = &self.dpop {
                 headers.push(("dpop".into(), dpop.proof("POST", endpoint, None)?));
             }
-            let mut field_order = order.clone();
-            for key in fields.keys() {
-                if !field_order.iter().any(|item| item == key) {
-                    field_order.push(key.clone());
-                }
-            }
-            let encoded = form_body(&fields, &field_order);
+            let mut auth: Vec<(String, String)> = auth.into_iter().collect();
+            auth.sort();
+            let encoded = fields.iter().chain(auth.iter()).map(|(name, value)| format!("{}={}", query_escape(name), query_escape(value))).collect::<Vec<_>>().join("&");
             let answer = send(endpoint, "POST", &headers, Some(&encoded), self.tls_ca(), "protocol")?;
             if let Some(dpop) = &self.dpop {
                 dpop.remember_nonce(endpoint, &answer.dpop_nonce);
             }
+            let refusal = |error: OidcError, document: JsonMap| Refusal { error, document, status: answer.status, retry_after_sec: answer.retry_after_sec };
             let parsed: Value = if answer.body.is_empty() {
                 Value::Object(JsonMap::new())
             } else {
-                serde_json::from_str(&answer.body).map_err(|err| OidcError::new("protocol", format!("{endpoint} answered {} with no JSON: {err}", answer.status)))?
+                serde_json::from_str(&answer.body).map_err(|err| refusal(OidcError::new("protocol", format!("{endpoint} answered {} with no JSON: {err}", answer.status)), JsonMap::new()))?
             };
             let doc = as_map(&parsed).cloned().unwrap_or_default();
             if answer.status != 200 && answer.status != 201 {
-                let oauth = doc.get("error").and_then(|v| v.as_str()).unwrap_or("");
+                let oauth = doc.get("error").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 if self.dpop.is_some() && answer.status == 400 && oauth == "use_dpop_nonce" && attempt == 1 && !answer.dpop_nonce.is_empty() {
                     continue;
                 }
@@ -1566,15 +1608,47 @@ impl RelyingParty {
                 let mut message = format!("{endpoint} answered {}", answer.status);
                 if !oauth.is_empty() {
                     message.push_str(": ");
-                    message.push_str(oauth);
+                    message.push_str(&oauth);
                 }
                 if !description.is_empty() {
                     message.push_str(": ");
                     message.push_str(description);
                 }
-                return Err(OidcError::oauth("protocol", message, oauth));
+                return Err(refusal(OidcError::oauth("protocol", message, &oauth), doc));
             }
             return Ok((doc, self.dpop.is_some()));
+        }
+    }
+
+    /// The DPoP key every request of this client proves, if any.
+    pub(crate) fn dpop(&self) -> Option<&Dpop> {
+        self.dpop.as_ref()
+    }
+
+    /// This client at its own provider's token endpoint.
+    pub(crate) fn own_client(&self) -> (&JsonMap, Option<&ClientKey>) {
+        (&self.config, self.key.as_ref())
+    }
+
+    /// A session's sign-in and what tells it from any other sign-in under the
+    /// same session id: what is derived from a sign-in is kept under this, so
+    /// it is not answered once the session ended or was replaced. A refresh
+    /// changes neither. `None`: there is no such session.
+    pub(crate) fn session_binding(&self, session_id: &str) -> Option<(Login, String)> {
+        let store = self.store();
+        let key = Self::store_key(store.as_ref(), session_id);
+        loop {
+            // Read on both sides of the sign-in, so the two are of one entry.
+            let created = store.created_at_ms(&key);
+            let login = store.get(&key)?;
+            if store.created_at_ms(&key) != created {
+                continue;
+            }
+            // A store that keeps no sign-in time: the person, their provider
+            // session and when they authenticated.
+            let at = created.map(|ms| ms.to_string()).unwrap_or_else(|| format!("auth_time {}", login.claims.get("auth_time").map(|v| v.to_string()).unwrap_or_default()));
+            let binding = Value::from(vec![at, login.issuer.clone(), login.subject.clone(), login.sid.clone()]).to_string();
+            return Some((login, binding));
         }
     }
 
