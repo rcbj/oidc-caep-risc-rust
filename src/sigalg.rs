@@ -448,7 +448,7 @@ mod tests {
     use crate::cryptotable::{Kind, Provider, TABLE};
     use josekit::jwk::alg::ed::EdCurve;
     use josekit::jwk::{Jwk, KeyPair};
-    use josekit::jws::{EdDSA, JwsSigner, JwsVerifier, ES256, ES256K, ES384, ES512, PS256, PS384, PS512, RS256, RS384, RS512};
+    use josekit::jws::{EdDSA, JwsSigner, JwsVerifier, ES256, ES256K, ES384, ES512, HS256, HS384, HS512, PS256, PS384, PS512, RS256, RS384, RS512};
 
     /// A key pair josekit makes for a standard JWS algorithm, and josekit's
     /// signer and verifier for it.
@@ -460,6 +460,8 @@ mod tests {
             "ES512" => ES512.generate_key_pair().unwrap().to_jwk_key_pair(),
             "ES256K" => ES256K.generate_key_pair().unwrap().to_jwk_key_pair(),
             "EdDSA" => EdDSA.generate_key_pair(EdCurve::Ed25519).unwrap().to_jwk_key_pair(),
+            // A shared secret: the "public" half is the key itself.
+            "HS256" | "HS384" | "HS512" => Jwk::generate_oct_key(64).unwrap(),
             other => panic!("{other} is a standard JWS row with no key here: add one"),
         };
         // One RSA key serves all six RSA rows, so neither half names an alg.
@@ -487,6 +489,9 @@ mod tests {
             "ES384" => both!(ES384),
             "ES512" => both!(ES512),
             "ES256K" => both!(ES256K),
+            "HS256" => both!(HS256),
+            "HS384" => both!(HS384),
+            "HS512" => both!(HS512),
             _ => both!(EdDSA),
         };
         (public, signer, verifier)
