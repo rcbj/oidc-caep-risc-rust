@@ -462,10 +462,14 @@ mod tests {
             "EdDSA" => EdDSA.generate_key_pair(EdCurve::Ed25519).unwrap().to_jwk_key_pair(),
             other => panic!("{other} is a standard JWS row with no key here: add one"),
         };
-        let mut public: Map<String, Value> = pair.clone().into();
-        for member in ["d", "p", "q", "dp", "dq", "qi", "alg"] {
+        // One RSA key serves all six RSA rows, so neither half names an alg.
+        let mut pair: Map<String, Value> = pair.into();
+        pair.remove("alg");
+        let mut public = pair.clone();
+        for member in ["d", "p", "q", "dp", "dq", "qi"] {
             public.remove(member);
         }
+        let pair = Jwk::from_map(pair).unwrap();
         let public = Jwk::from_map(public).unwrap();
         macro_rules! both {
             ($a:expr) => {
