@@ -37,7 +37,7 @@ import os
 import secrets
 import sys
 from pathlib import Path
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote
 
 from configure_iya_sts import AdminTransactions, _errors_of, _json_call, _mint_admin_token, _write_private, admin_call, realm_of
 from trust_chain import save_trust_chain
@@ -149,14 +149,6 @@ class Setup:
     def add(self, application, attribute, value):
         self.act("/applications/add", {"application": application, "attribute": attribute, "value": value}, f"{application}: {attribute}")
 
-    def resource_of(self, application):
-        page = self.get(f"/applications?application={quote(application, safe='')}")
-        found = (page.get("attributes") or {}).get("oauthAudience")
-        found = found if isinstance(found, list) else [found]
-        if not found[0]:
-            raise RuntimeError(f"the application {application} has no audience")
-        return found[0]
-
     def person(self, username):
         page = self.get(f"/users?user={quote(username, safe='')}")
         dn, subject = (page.get("ldap") or {}).get("dn"), page.get("subject")
@@ -241,8 +233,7 @@ def register(setup, said, client, owner, redirect_uri, delegate, kept):
     issuer, there = setup.authorization_server(service, scopes, client, owner, subject)
     # The sign-in itself is the agent's too, so the person delegates it: its
     # token is for this realm's own resource (RFC 8707), never for the service.
-    # Named under the issuer, the address this Iya-STS is reached by here.
-    own = urljoin(issuer, urlsplit(setup.resource_of("sts-resource")).path)
+    own = f"{issuer}/resource"
     terms = said["delegation"]
     until = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=terms.get("expiresInDays", 1))
     granted = {

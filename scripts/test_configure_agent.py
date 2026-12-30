@@ -34,7 +34,6 @@ class Stub:
             "/config-dump": {"settings": [{"key": "agents.operationClasses", "value": self.classes}]},
             "/users": {"subject": "urn:uuid:alice", "ldap": {"dn": "uid=alice"}},
             "/agents": {"agents": self.agents},
-            "/applications": {"attributes": {"oauthAudience": ["https://localhost:8081/realm/r1/resource"]}},
             "/.well-known/openid-configuration": {"issuer": ISSUER, "jwks_uri": f"{ISSUER}/jwks"},
             f"{ISSUER}/jwks": {"keys": [{"kty": "EC", "kid": "a"}, {"kty": "AKP", "kid": "b"}]},
             "/.well-known/oauth-authorization-server/payroll-as": {"issuer": f"{ISSUER}/payroll-as"},
@@ -105,7 +104,6 @@ class Registering(unittest.TestCase):
         service, agent = sts.bodies("/applications/create")
         self.assertEqual(service["fields"]["oauthPermission"], ["payroll.read", "payroll.pay"])
         self.assertEqual(agent["fields"]["oauthDelegatedPermission"], ["https://payroll.example.com/payroll.read", "https://payroll.example.com/payroll.pay"])
-        # The provider's own resource, under the address it is reached by here.
         self.assertEqual(made["signInResource"], f"{ISSUER}/resource")
         [granted] = sts.bodies("/agent-delegations/grant")
         self.assertEqual(granted["resources"], ["https://payroll.example.com/", f"{ISSUER}/resource"])

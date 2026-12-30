@@ -45,7 +45,7 @@ With the `tokio` feature, `access_async`, `transaction_async`, `wait_for_approva
 
 ## The sign-in's resource
 
-Set `resource` in the configuration to say what the sign-in's own access token is for (RFC 8707). Iya-STS may otherwise address it to the one service the agent is allowed to call, and refuse when another authorization server issues that service's tokens. At Iya-STS, the value is the audience of the realm's `sts-resource` application, `<issuer>/resource`. The delegation must name it too, because the sign-in is made by the agent's client.
+Set `resource` in the configuration to say what the sign-in's own access token is for (RFC 8707). Iya-STS may otherwise address it to the one service the agent is allowed to call, and refuse when another authorization server issues that service's tokens. At Iya-STS, the value is `<issuer>/resource`. The delegation must name it too, because the sign-in is made by the agent's client.
 
 ## Approvals
 
