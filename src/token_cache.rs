@@ -1106,6 +1106,8 @@ pub struct SealedIndex {
     records: Arc<MemoryBackend>,
     sealed: SealedCache,
     facets: SealedCache,
+    #[cfg(test)]
+    before_take: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl fmt::Debug for SealedIndex {
@@ -1127,6 +1129,8 @@ impl SealedIndex {
             records: records.clone(),
             sealed: SealedCache::new(namespace, records, keys.clone(), off),
             facets: SealedCache::new(namespace, facet_store, keys, off),
+            #[cfg(test)]
+            before_take: std::sync::Mutex::new(None),
         }
     }
 
@@ -1215,6 +1219,40 @@ impl SealedIndex {
     /// exactly one gets it.
     pub fn take(&self, id: &str) -> Option<Value> {
         self.take_slot(&self.sealed.slot("record", id))
+    }
+
+    /// Takes the record under `id` only while its envelope still carries
+    /// `marker` (see `marker`), by compare-and-set on the store version: a
+    /// put landing at any moment before the delete (in this process or in
+    /// another over the same store) changes the marker, and the record is
+    /// kept. `None` when it was put again, is gone, or does not open.
+    pub fn take_if_marker(&self, id: &str, marker: &str) -> Option<Value> {
+        let slot = self.sealed.slot("record", id);
+        for _ in 0..INDEX_UPDATE_ROUNDS {
+            let opened = self.sealed.peek(&slot)?;
+            if sign_in_marker(&opened.generation) != marker {
+                return None;
+            }
+            let entry: Value = serde_json::from_slice(&opened.body).ok()?;
+            #[cfg(test)]
+            if let Some(hook) = self.before_take.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                hook();
+            }
+            if self.sealed.replace(&slot, Some(opened.version), None, None) {
+                for (kind, value) in Self::facets_of(&entry) {
+                    let _ = self.facets.index_remove(&self.facet_slot(&kind, &value), &slot);
+                }
+                return entry.get("r").cloned();
+            }
+        }
+        None
+    }
+
+    /// For a test: runs once, after `take_if_marker` has checked the marker
+    /// and before it deletes.
+    #[cfg(test)]
+    pub fn set_before_take(&self, hook: Box<dyn FnOnce() + Send>) {
+        *self.before_take.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
     }
 
     fn take_slot(&self, slot: &str) -> Option<Value> {
@@ -1765,6 +1803,27 @@ mod tests {
         assert!(index.get("local-3").is_none());
         let ids: Vec<String> = index.all().iter().map(|r| r["id"].as_str().unwrap().to_string()).collect();
         assert_eq!(ids, vec!["local-1", "local-4", "local-5"]);
+    }
+
+    #[test]
+    fn a_record_put_again_after_the_marker_check_is_not_taken() {
+        let index = Arc::new(SealedIndex::new("t", 10));
+        index.put("local-1", &json!({"id": "local-1", "n": 1}), &[("person", "p")]);
+        let marker = index.marker("local-1").unwrap();
+        // Unchanged: taken, and unlisted.
+        index.put("local-2", &json!({"id": "local-2"}), &[("person", "q")]);
+        let other = index.marker("local-2").unwrap();
+        assert_eq!(index.take_if_marker("local-2", &other).unwrap()["id"], "local-2");
+        assert!(index.find("person", "q").is_empty());
+        // Put again between the check and the delete: kept.
+        let again = index.clone();
+        index.set_before_take(Box::new(move || again.put("local-1", &json!({"id": "local-1", "n": 2}), &[("person", "p")])));
+        assert!(index.take_if_marker("local-1", &marker).is_none(), "the put landed after the check");
+        assert_eq!(index.get("local-1").unwrap()["n"], 2);
+        assert_eq!(index.find("person", "p").len(), 1);
+        // And a marker from before a put never takes the new one.
+        assert!(index.take_if_marker("local-1", &marker).is_none());
+        assert!(index.get("local-1").is_some());
     }
 
     #[test]

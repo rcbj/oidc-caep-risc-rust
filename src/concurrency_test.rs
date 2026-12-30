@@ -604,6 +604,41 @@ fn an_account_wide_event_naming_only_a_session_ends_every_session_of_its_owners(
 }
 
 #[test]
+fn a_sign_in_tracked_again_while_the_callback_runs_stays_followed() {
+    let tx = start_transmitter();
+    let ended = Arc::new(Mutex::new(Vec::<String>::new()));
+    let slot: Arc<Mutex<Option<std::sync::Weak<SignalsReceiver>>>> = Arc::new(Mutex::new(None));
+    let (ended_cb, slot_cb) = (Arc::clone(&ended), Arc::clone(&slot));
+    let receiver = Arc::new(SignalsReceiver::new(
+        &tx.url,
+        Arc::new(move |ids, _| {
+            let first = ended_cb.lock().unwrap().is_empty();
+            ended_cb.lock().unwrap().extend(ids);
+            // The person signs in again under the same local id meanwhile.
+            if first {
+                if let Some(receiver) = slot_cb.lock().unwrap().as_ref().and_then(|weak| weak.upgrade()) {
+                    receiver.track(session("Z1", "zed", ""));
+                }
+            }
+        }),
+        ReceiverOptions { headers: Some(Arc::new(|| vec![("authorization".into(), "Bearer app-token".into())])), poll_interval_ms: 60_000, on_error: Some(Arc::new(|_| {})), ..ReceiverOptions::default() },
+    )
+    .unwrap());
+    receiver.start().unwrap();
+    *slot.lock().unwrap() = Some(Arc::downgrade(&receiver));
+    receiver.track(session("Z1", "zed", ""));
+    receiver.track(session("Z2", "zed", ""));
+    let subject = json!({"format": "iss_sub", "iss": tx.url, "sub": "zed"});
+    deliver(tx, &format!("{RISC}account-disabled"), subject.clone(), json!({}), None);
+    receiver.poll_once().unwrap();
+    ended.lock().unwrap().clear();
+    deliver(tx, &format!("{RISC}account-disabled"), subject, json!({}), None);
+    receiver.poll_once().unwrap();
+    assert_eq!(*ended.lock().unwrap(), vec!["Z1".to_string()], "the re-tracked sign-in is still followed; the other was forgotten");
+    receiver.stop();
+}
+
+#[test]
 fn a_late_set_ends_only_sessions_signed_in_by_its_iat_plus_a_minute() {
     let tx = start_transmitter();
     let ended = Arc::new(Mutex::new(Vec::new()));

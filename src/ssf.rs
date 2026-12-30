@@ -363,11 +363,15 @@ struct SessionIndex {
     /// When each session was first tracked (its sign-in), kept when it is
     /// tracked again (a refresh).
     created: HashMap<String, u64>,
+    /// The write each session was last tracked by (every `add` is a new
+    /// one): what an end-sessions callback's forget compares against.
+    writes: HashMap<String, u64>,
+    next_write: u64,
 }
 
 impl SessionIndex {
     fn new(max: usize) -> Self {
-        Self { max: if max == 0 { 100_000 } else { max }, order: Vec::new(), sessions: HashMap::new(), created: HashMap::new() }
+        Self { max: if max == 0 { 100_000 } else { max }, order: Vec::new(), sessions: HashMap::new(), created: HashMap::new(), writes: HashMap::new(), next_write: 0 }
     }
 
     fn add(&mut self, session: JsonMap) {
@@ -399,6 +403,7 @@ impl SessionIndex {
             }
             let sessions = &self.sessions;
             self.created.retain(|key, _| sessions.contains_key(key));
+            self.writes.retain(|key, _| sessions.contains_key(key));
         }
         let mut stored = session;
         if let Some(email) = stored.get("email").and_then(|v| v.as_str()) {
@@ -410,13 +415,30 @@ impl SessionIndex {
             self.order.push(local_id.clone());
             self.created.insert(local_id.clone(), wall_ms());
         }
+        self.next_write += 1;
+        self.writes.insert(local_id.clone(), self.next_write);
         self.sessions.insert(local_id, stored);
+    }
+
+    /// The write `local_id` was last tracked by, if it is tracked.
+    fn written(&self, local_id: &str) -> Option<u64> {
+        self.writes.get(local_id).copied()
+    }
+
+    /// `take`, only while `local_id` is still the write `written` named:
+    /// a sign-in tracked again since is kept.
+    fn take_if_written(&mut self, local_id: &str, written: u64) -> Option<JsonMap> {
+        if self.written(local_id) != Some(written) {
+            return None;
+        }
+        self.take(local_id)
     }
 
     /// Removes `local_id` and answers what was tracked under it.
     fn take(&mut self, local_id: &str) -> Option<JsonMap> {
         let taken = self.sessions.remove(local_id);
         self.created.remove(local_id);
+        self.writes.remove(local_id);
         if taken.is_some() {
             self.order.retain(|key| key != local_id);
         }
@@ -441,6 +463,7 @@ impl SessionIndex {
                 if exp <= now {
                     self.sessions.remove(&key);
                     self.created.remove(&key);
+                    self.writes.remove(&key);
                     continue;
                 }
             }
@@ -1559,6 +1582,10 @@ impl Worker {
                         rp.remove_session(local_id);
                     }
                 }
+                let written: Vec<Option<u64>> = {
+                    let index = self.index.lock().unwrap_or_else(|e| e.into_inner());
+                    sessions.iter().map(|local_id| index.written(local_id)).collect()
+                };
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.on_end)(sessions.clone(), event.clone())));
                 if result.is_err() {
                     self.report(&format!("ssf: onEndSessions threw for {event_type} (SET {jti} is still acknowledged)"));
@@ -1568,7 +1595,9 @@ impl Worker {
                     self.shared.lock().unwrap_or_else(|e| e.into_inner()).health.sessions_ended += sessions.len() as u64;
                     let gone: Vec<JsonMap> = {
                         let mut index = self.index.lock().unwrap_or_else(|e| e.into_inner());
-                        sessions.iter().filter_map(|local_id| index.take(local_id)).collect()
+                        // A sign-in tracked again while the callback ran is a
+                        // new one, and stays followed.
+                        sessions.iter().zip(&written).filter_map(|(local_id, written)| index.take_if_written(local_id, (*written)?)).collect()
                     };
                     // On the poll thread, inline: Remove Subject for a person
                     // whose last sign-in here the event ended.
