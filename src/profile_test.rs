@@ -1080,3 +1080,42 @@ fn the_session_store_can_be_replaced() {
     rp.remove_session("x");
     assert!(store.inner.get(&key).is_none());
 }
+
+/// Without allowInsecure, the issuer must be https and fails closed: an
+/// http issuer in any case, and an http(s) issuer src/http_url.rs refuses,
+/// are refused. A metadata endpoint written HTTP:// is plain http too.
+#[test]
+fn the_https_checks_fail_closed_and_ignore_case() {
+    let config = |over: Value| {
+        let mut doc = json!({
+            "clientId": CLIENT,
+            "clientSecret": SECRET,
+            "tokenEndpointAuthMethod": "client_secret_basic",
+            "redirectUri": "https://rp.example/callback",
+            "metadata": {
+                "issuer": "https://op.example",
+                "authorization_endpoint": "https://op.example/authorize",
+                "token_endpoint": "https://op.example/token",
+                "jwks_uri": "https://op.example/jwks"
+            }
+        });
+        for (k, v) in over.as_object().unwrap() {
+            doc[k] = v.clone();
+        }
+        doc.as_object().cloned().unwrap()
+    };
+    let refusal = |over: Value| match RelyingParty::create(config(over)) {
+        Ok(_) => String::new(),
+        Err(err) => err.to_string(),
+    };
+    for issuer in ["http://op.example", "HTTP://op.example", "Http://op.example/", "http://127.1/", "http://user@op.example/", "http://b\u{fc}cher.example/", "https://user@op.example/", "op.example"] {
+        let message = refusal(json!({"issuer": issuer}));
+        assert!(message.contains("issuer must use https"), "{issuer}: {message:?}");
+    }
+    for endpoint in ["http://op.example/token", "HTTP://op.example/token", "hTtP://op.example/token"] {
+        let mut metadata = config(json!({}))["metadata"].clone();
+        metadata["token_endpoint"] = json!(endpoint);
+        let message = refusal(json!({"metadata": metadata}));
+        assert!(message.contains("token_endpoint must use https"), "{endpoint}: {message:?}");
+    }
+}

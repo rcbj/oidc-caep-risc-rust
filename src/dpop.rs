@@ -127,7 +127,7 @@ impl Dpop {
 
 /// `htu`: the request URL without its query and fragment.
 pub fn htu(url: &str) -> Result<String, OidcError> {
-    let mut parts = url::Url::parse(url).map_err(|_| OidcError::new("protocol", format!("{url} is not a URL")))?;
+    let mut parts = crate::http_url::HttpUrl::parse(url).map_err(|_| OidcError::new("protocol", format!("{url} is not a URL")))?;
     parts.set_query(None);
     parts.set_fragment(None);
     Ok(parts.to_string())
@@ -135,8 +135,8 @@ pub fn htu(url: &str) -> Result<String, OidcError> {
 
 /// The scheme, host and port a nonce belongs to.
 pub fn origin_of(url: &str) -> Option<String> {
-    let parts = url::Url::parse(url).ok()?;
-    Some(parts.origin().ascii_serialization())
+    let parts = crate::http_url::HttpUrl::parse(url).ok()?;
+    Some(parts.origin())
 }
 
 /// A resource server's 401 asking for a nonce: `WWW-Authenticate: DPoP error="use_dpop_nonce"`.

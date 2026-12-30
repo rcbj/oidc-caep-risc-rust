@@ -24,13 +24,11 @@ pub struct Answer {
 /// Back-channel HTTP. Redirects are not followed. The process proxy environment is ignored.
 /// A 4xx or 5xx is an answer like any other (`http_status_as_error(false)`).
 pub fn send(raw_url: &str, method: &str, headers: &[(String, String)], body: Option<&str>, ca: Option<&str>, code: &str) -> Result<Answer, OidcError> {
-    let parts = url::Url::parse(raw_url).map_err(|_| OidcError::new(code, format!("{raw_url} is not an http(s) URL")))?;
-    if parts.scheme() != "http" && parts.scheme() != "https" || parts.host_str().is_none() {
-        return Err(OidcError::new(code, format!("{raw_url} is not an http(s) URL")));
-    }
+    let parts = crate::http_url::HttpUrl::parse(raw_url).map_err(|_| OidcError::new(code, format!("{raw_url} is not an http(s) URL")))?;
     let agent = agent(ca, code)?;
-    // The url crate's serialization (percent-encoded, IDNA host), which is
-    // what ureq 2 dialled; http::Uri alone refuses a non-ASCII path or query.
+    // src/http_url.rs's serialization (percent-encoded as the url crate's
+    // was, which is what ureq 2 dialled; a non-ASCII host is refused, never
+    // converted by IDNA); http::Uri alone refuses a non-ASCII path or query.
     let mut builder = ureq::http::Request::builder().method(method).uri(parts.as_str());
     for (key, value) in headers {
         builder = builder.header(key.as_str(), value.as_str());
