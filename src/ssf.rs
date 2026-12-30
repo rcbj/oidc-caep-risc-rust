@@ -1174,7 +1174,11 @@ impl Worker {
 
     /// Records a failed removal; answers whether the SET is past the
     /// redelivery bound (then its removal is on the local retry list).
-    fn removal_failed(&self, jti: &str, event_type: &str, subject: &HashMap<String, String>, cutoff_ms: u64) -> bool {
+    ///
+    /// A SET issued more than the bound ago is past it too, whatever the
+    /// first-failure map remembers (a jti pushed out of it and out of the
+    /// evicted set gets no fresh window).
+    fn removal_failed(&self, jti: &str, event_type: &str, subject: &HashMap<String, String>, cutoff_ms: u64, iat_ms: u64) -> bool {
         let now = wall_ms();
         let mut lines = Vec::new();
         let past = {
@@ -1182,7 +1186,7 @@ impl Worker {
             let removals = &mut shared.removals;
             let bound = removals.bound_ms.unwrap_or(REDELIVERY_BOUND_MS);
             let cap = removals.cap.unwrap_or(RETRY_MAX);
-            let past = if removals.evicted.contains(jti) {
+            let past = if removals.evicted.contains(jti) || now.saturating_sub(iat_ms) > bound {
                 true
             } else if let Some(first) = removals.first_failure.get(jti) {
                 now.saturating_sub(*first) >= bound
@@ -1374,7 +1378,7 @@ impl Worker {
                                     self.reconcile_subject(session);
                                 }
                             }
-                            if self.removal_failed(jti, &event_type, &event.subject, cutoff) {
+                            if self.removal_failed(jti, &event_type, &event.subject, cutoff, iat_ms) {
                                 return Err(OidcError::new("ssf", format!("{message}; past the redelivery bound, the removal is retried locally")));
                             }
                             return Err(OidcError::new(RETRY_LATER, message));

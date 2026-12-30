@@ -30,7 +30,7 @@ use sha2::Sha256;
 
 use crate::b64::b64url_encode;
 use crate::idtoken::hash_claim;
-use crate::suite::{deliver, form, json_res, keys, manual, query_of, read_req, ssf_keys, start_transmitter, write_res, Req, Transmitter};
+use crate::suite::{deliver, deliver_at, form, json_res, keys, manual, query_of, read_req, ssf_keys, start_transmitter, write_res, Req, Transmitter};
 use crate::value::JsonMap;
 use crate::{AuthorizeOptions, Login, MemorySessionStore, ReceiverOptions, RelyingParty, SessionStore, SignalsReceiver};
 
@@ -1166,11 +1166,14 @@ fn a_removal_failing_past_the_redelivery_bound_is_refused_and_retried_locally() 
     let store = Arc::new(FlakyIndexStore { inner: EncryptedSessionStore::new(Arc::new(MemoryBackend::default()), shared_keys(), Lifetimes::default()), down: std::sync::atomic::AtomicBool::new(true) });
     rp.set_session_store(store.clone());
     let receiver = signals_receiver(tx, &rp);
-    receiver.set_redelivery_bound_ms(0);
+    // Longer than the SET's age at its first failure (its iat is in whole
+    // seconds), so that failure is left for redelivery.
+    receiver.set_redelivery_bound_ms(2_000);
     sign_in(&rp, "kim", "k1");
     let jti = deliver(tx, &format!("{RISC}account-disabled"), json!({"format": "iss_sub", "iss": tx.url, "sub": "kim"}), json!({}), None);
     receiver.poll_once().unwrap();
     assert!(!tx.acked.lock().unwrap().contains(&jti) && !tx.errs.lock().unwrap().contains_key(&jti), "first failure: left for redelivery");
+    thread::sleep(Duration::from_millis(2_100));
     receiver.poll_once().unwrap();
     receiver.poll_once().unwrap();
     assert!(tx.errs.lock().unwrap().contains_key(&jti), "past the bound: refused");
@@ -1222,6 +1225,26 @@ fn a_set_evicted_from_the_first_failure_map_is_past_the_bound_at_once() {
     let errs = tx.errs.lock().unwrap().clone();
     assert!(errs.contains_key(&first), "evicted, so past the 15-minute bound without waiting for it");
     assert!(!errs.contains_key(&second), "the second is still inside its window");
+    assert_eq!(receiver.retry_list_len(), 1);
+    receiver.stop();
+}
+
+#[test]
+fn a_set_issued_more_than_the_bound_ago_is_past_it_on_its_first_failure() {
+    let op = start_provider();
+    let tx = start_transmitter();
+    let (rp, _store) = flaky_rp(op);
+    let receiver = flaky_receiver(tx, &rp, Arc::new(Mutex::new(Vec::new())));
+    sign_in(&rp, "uma", "u1");
+    sign_in(&rp, "val", "v1");
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let old = deliver_at(tx, &format!("{RISC}account-disabled"), json!({"format": "iss_sub", "iss": tx.url, "sub": "uma"}), json!({}), None, now - 16 * 60);
+    let recent = deliver_at(tx, &format!("{RISC}account-disabled"), json!({"format": "iss_sub", "iss": tx.url, "sub": "val"}), json!({}), None, now - 14 * 60);
+    receiver.poll_once().unwrap();
+    receiver.poll_once().unwrap();
+    let errs = tx.errs.lock().unwrap().clone();
+    assert!(errs.contains_key(&old), "now - iat > 15 min: refused at once and retried locally");
+    assert!(!errs.contains_key(&recent), "14 min old: still inside its window");
     assert_eq!(receiver.retry_list_len(), 1);
     receiver.stop();
 }

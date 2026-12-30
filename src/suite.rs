@@ -1035,6 +1035,11 @@ fn handle_tx(tx: &Transmitter, req: &Req) -> (u16, Vec<(String, String)>, Vec<u8
 }
 
 pub(crate) fn deliver(tx: &Transmitter, event_type: &str, sub_id: Value, extra: Value, key: Option<&RsaPrivateKey>) -> String {
+    deliver_at(tx, event_type, sub_id, extra, key, SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs())
+}
+
+/// `deliver` with the SET's `iat` given.
+pub(crate) fn deliver_at(tx: &Transmitter, event_type: &str, sub_id: Value, extra: Value, key: Option<&RsaPrivateKey>, iat: u64) -> String {
     let mut buf = [0u8; 16];
     rand::Rng::fill_bytes(&mut rand::rng(), &mut buf);
     let jti = format!("{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
@@ -1049,7 +1054,7 @@ pub(crate) fn deliver(tx: &Transmitter, event_type: &str, sub_id: Value, extra: 
         "iss": tx.url,
         "aud": "my-app",
         "jti": jti,
-        "iat": SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs(),
+        "iat": iat,
         "sub_id": sub_id,
         "events": {event_type: event}
     });
