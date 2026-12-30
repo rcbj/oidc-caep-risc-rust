@@ -931,12 +931,14 @@ impl SignalsReceiver {
         self.shared.lock().unwrap_or_else(|e| e.into_inner()).removals.budget = Some(entries);
     }
 
-    /// For a test: how many removals are on the local retry list.
+    /// For a test: the deadline of each removal on the local retry list.
     #[cfg(test)]
     pub(crate) fn retry_deadlines_ms(&self) -> Vec<u64> {
         self.shared.lock().unwrap_or_else(|e| e.into_inner()).removals.list.iter().map(|item| item.deadline_ms).collect()
     }
 
+    /// For a test: how many removals are on the local retry list.
+    #[cfg(test)]
     pub(crate) fn retry_list_len(&self) -> usize {
         self.shared.lock().unwrap_or_else(|e| e.into_inner()).removals.list.len()
     }
@@ -1520,6 +1522,13 @@ impl Worker {
                 let index = self.index.lock().unwrap_or_else(|e| e.into_inner());
                 found.into_iter().filter(|local_id| index.created.get(local_id).map_or(true, |at| *at <= cutoff)).collect::<Vec<_>>()
             };
+            // The write each session was tracked by, read before anything is
+            // removed: a re-track landing after this (during the removals or
+            // the callback) is a new sign-in, and stays followed.
+            let written: HashMap<String, u64> = {
+                let index = self.index.lock().unwrap_or_else(|e| e.into_inner());
+                sessions.iter().filter_map(|local_id| Some((local_id.clone(), index.written(local_id)?))).collect()
+            };
             let owners = self.owners_of_session(&event_type, &subject);
             let mut ended = self.end_on.iter().any(|item| item == &event_type) && !sessions.is_empty();
             let mut event = SignalEvent {
@@ -1562,7 +1571,7 @@ impl Worker {
                                 }
                                 let gone: Vec<JsonMap> = {
                                     let mut index = self.index.lock().unwrap_or_else(|e| e.into_inner());
-                                    removed.iter().filter_map(|local_id| index.take(local_id)).collect()
+                                    removed.iter().filter_map(|local_id| index.take_if_written(local_id, *written.get(local_id)?)).collect()
                                 };
                                 for session in &gone {
                                     self.reconcile_subject(session);
@@ -1582,10 +1591,6 @@ impl Worker {
                         rp.remove_session(local_id);
                     }
                 }
-                let written: Vec<Option<u64>> = {
-                    let index = self.index.lock().unwrap_or_else(|e| e.into_inner());
-                    sessions.iter().map(|local_id| index.written(local_id)).collect()
-                };
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.on_end)(sessions.clone(), event.clone())));
                 if result.is_err() {
                     self.report(&format!("ssf: onEndSessions threw for {event_type} (SET {jti} is still acknowledged)"));
@@ -1597,7 +1602,7 @@ impl Worker {
                         let mut index = self.index.lock().unwrap_or_else(|e| e.into_inner());
                         // A sign-in tracked again while the callback ran is a
                         // new one, and stays followed.
-                        sessions.iter().zip(&written).filter_map(|(local_id, written)| index.take_if_written(local_id, (*written)?)).collect()
+                        sessions.iter().filter_map(|local_id| index.take_if_written(local_id, *written.get(local_id)?)).collect()
                     };
                     // On the poll thread, inline: Remove Subject for a person
                     // whose last sign-in here the event ended.
