@@ -372,28 +372,72 @@ pub fn scheme_of(raw: &str) -> Option<String> {
     Some(scheme.to_ascii_lowercase())
 }
 
-/// `raw` without its userinfo, when it is `scheme://userinfo@host...`: the
-/// URL a reader would take the host of (the standard reads the userinfo up to
-/// the authority's last `@`), so a refusal can name that host and never the
+/// `raw` without its userinfo, when its authority has one: the URL a reader
+/// would take the host of (the standard reads the userinfo up to the
+/// authority's last `@`), so a refusal can name that host and never the
 /// secret. `None` when there is no userinfo.
+///
+/// An authority is read only where one starts: right after a scheme at the
+/// very start of `raw` (`https://u@h/`), or at the start of a network-path
+/// reference (`//u@h/`). Any other relative reference has none, so
+/// `/login?next=https://u@h` is not taken for one with userinfo. The
+/// authority ends at the first `/`, `?`, `#` or `\` (the standard reads `\`
+/// as `/` in an http(s) URL).
 pub fn without_userinfo(raw: &str) -> Option<String> {
-    let (scheme, rest) = raw.split_once("://")?;
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (prefix, rest) = match raw.strip_prefix("//") {
+        Some(rest) => ("//", rest),
+        None => {
+            let scheme = scheme_of(raw)?;
+            (&raw[..scheme.len() + 3], raw[scheme.len()..].strip_prefix("://")?)
+        }
+    };
+    let end = rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len());
     let at = rest[..end].rfind('@')?;
-    Some(format!("{scheme}://{}", &rest[at + 1..]))
+    Some(format!("{prefix}{}", &rest[at + 1..]))
 }
 
 /// Whether `raw` is an absolute URI with no fragment, as RFC 8707 asks of a
 /// resource indicator. An http(s) URI must be one `HttpUrl::parse` accepts;
 /// one of another scheme (`urn:example:api`) must be printable ASCII with no
 /// space, no `"<>\^`{|}`, and no brackets (an IPv6 literal is only read in
-/// http(s)).
+/// http(s)); and when it has an authority (`foo://...`), that authority must
+/// be one the standard reads (`other_authority_is_valid`).
 pub fn is_absolute_uri_without_fragment(raw: &str) -> bool {
     let Some(scheme) = scheme_of(raw) else { return false };
     if scheme == "http" || scheme == "https" {
         return HttpUrl::parse(raw).is_ok_and(|url| url.fragment().is_none());
     }
-    raw.bytes().all(|b| b.is_ascii_graphic() && !b"\"<>\\^`{|}#[]".contains(&b))
+    if !raw.bytes().all(|b| b.is_ascii_graphic() && !b"\"<>\\^`{|}#[]".contains(&b)) {
+        return false;
+    }
+    match raw[scheme.len() + 1..].strip_prefix("//") {
+        Some(rest) => other_authority_is_valid(&rest[..rest.find(['/', '?']).unwrap_or(rest.len())]),
+        None => true,
+    }
+}
+
+/// The authority of a URI of another scheme, read as the standard reads one
+/// with an opaque host: userinfo up to the last `@`, then the host, then an
+/// optional `:` and a port of digits, at most 65535 (an empty port is no
+/// port). The host may be empty only when there is neither userinfo nor a
+/// `:` (`file:///etc/hosts`), so `foo://a@`, `foo://:80`, `foo://h:abc` and
+/// `foo://h:65536` are refused, as `url` refused them.
+fn other_authority_is_valid(authority: &str) -> bool {
+    let (userinfo, host_and_port) = match authority.rfind('@') {
+        Some(at) => (true, &authority[at + 1..]),
+        None => (false, authority),
+    };
+    let (host, port) = match host_and_port.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (host_and_port, None),
+    };
+    if host.is_empty() {
+        return !userinfo && port.is_none();
+    }
+    match port {
+        None | Some("") => true,
+        Some(port) => parse_port(port).is_ok(),
+    }
 }
 
 /// `application/x-www-form-urlencoded` of one name or value: ASCII letters,
@@ -836,6 +880,8 @@ mod tests {
         ("http://127.0.0.01/", "a leading zero: octal to url"),
         ("http://127.0.0.1./", "a trailing dot after an address"),
         ("http://1.2.3.0x4/", "a hex part"),
+        ("http://0x/", "a lone 0x: url reads it as the number 0, the address 0.0.0.0"),
+        ("http://localhost./", "a trailing dot on localhost: an empty label, so no loopback check can be fooled by it"),
     ];
 
     /// Inputs both refuse.
@@ -880,11 +926,40 @@ mod tests {
         "ws://example.com/",
     ];
 
-    /// What `HttpUrl` accepts and `url` refuses: an A-label that is not
-    /// valid punycode, or that decodes to something IDNA disallows. This
-    /// module does not decode A-labels (see the module comment); such a name
-    /// cannot be registered, so it fails at the dial.
-    const ACCEPTED_HERE_ONLY: &[(&str, &str)] = &[("https://xn--zz.example/", "an A-label that does not decode")];
+    /// What `HttpUrl` accepts and `url` refuses: **any label that begins
+    /// `xn--` and does not decode** (punycode that is not valid, or that
+    /// decodes to something IDNA disallows), whatever else the label holds.
+    /// This module does not decode A-labels (see the module comment); such a
+    /// name cannot be registered, so it fails at the dial. These are
+    /// examples; `generated_inputs_agree_wherever_accepted` generates `xn--`
+    /// labels and holds that nothing else is accepted here alone.
+    const ACCEPTED_HERE_ONLY: &[(&str, &str)] = &[
+        ("https://xn--zz.example/", "an A-label that does not decode"),
+        ("https://a.xn--zz/", "the last label, the same"),
+        ("https://xn--a-.example/", "an A-label ending in a hyphen"),
+    ];
+
+    /// Whether `input`'s host has a label that begins `xn--`: the one kind of
+    /// host this module accepts and `url` may refuse.
+    fn has_a_label(input: &str) -> bool {
+        HttpUrl::parse(input).is_ok_and(|url| match url.host() {
+            Host::Domain(name) => name.split('.').any(|label| label.starts_with("xn--")),
+            _ => false,
+        })
+    }
+
+    /// What ureq 3 dials is `http::Uri` parsed from `as_str()`: wherever it
+    /// reads one, it must read the same scheme, host and port. A
+    /// serialization `http::Uri` refuses is never dialled (saml2-sp-rust's
+    /// and wsfed-caep-rust's `dialled_uri` refuse it).
+    fn agree_with_http_uri(ours: &HttpUrl) -> bool {
+        let Ok(uri) = ours.as_str().parse::<http::Uri>() else { return false };
+        let input = ours.as_str();
+        assert_eq!(uri.scheme_str(), Some(ours.scheme()), "http::Uri scheme of {input:?}");
+        assert_eq!(uri.host().map(str::to_ascii_lowercase).as_deref(), Some(ours.host_str()), "http::Uri host of {input:?}");
+        assert_eq!(uri.port_u16().unwrap_or(if ours.scheme() == "https" { 443 } else { 80 }), ours.port_or_default(), "http::Uri port of {input:?}");
+        true
+    }
 
     fn agree(input: &str) {
         let ours = HttpUrl::parse(input).unwrap_or_else(|e| panic!("refused {input:?}: {e}"));
@@ -912,6 +987,23 @@ mod tests {
         }
         let again = HttpUrl::parse(ours.as_str()).unwrap();
         assert_eq!(again, ours, "a serialization reads back as itself: {input:?}");
+        agree_with_http_uri(&ours);
+    }
+
+    /// Inputs in `ACCEPTED` whose serialization `http::Uri` refuses, and why;
+    /// every other one it must read, and agree with.
+    const HTTP_URI_REFUSES: &[(&str, &str)] = &[];
+
+    #[test]
+    fn accepted_inputs_agree_with_http_uri() {
+        let mut refused = Vec::new();
+        for input in ACCEPTED {
+            if !agree_with_http_uri(&HttpUrl::parse(input).unwrap()) {
+                refused.push(*input);
+            }
+        }
+        let listed: Vec<&str> = HTTP_URI_REFUSES.iter().map(|(input, _)| *input).collect();
+        assert_eq!(refused, listed, "the inputs http::Uri refuses");
     }
 
     #[test]
@@ -948,6 +1040,7 @@ mod tests {
     #[test]
     fn inputs_accepted_here_only_are_listed() {
         for (input, why) in ACCEPTED_HERE_ONLY {
+            assert!(has_a_label(input), "not an xn-- label: {input:?} ({why})");
             assert!(HttpUrl::parse(input).is_ok(), "refused {input:?} ({why})");
             assert!(url::Url::parse(input).is_err(), "url accepts {input:?}: move it to ACCEPTED ({why})");
         }
@@ -955,14 +1048,15 @@ mod tests {
 
     /// A deterministic generator over the characters that matter, so the
     /// property is checked on inputs nobody listed: wherever `HttpUrl`
-    /// accepts, `url` accepts and agrees. `x` is left out of the alphabet so
-    /// no A-label (`xn--`) is generated.
+    /// accepts, `url` accepts and agrees, except where a label begins `xn--`
+    /// (`ACCEPTED_HERE_ONLY`); `xn--` is in the alphabet so such labels are
+    /// generated too.
     #[test]
     fn generated_inputs_agree_wherever_accepted() {
         const PIECES: &[&str] = &[
-            "a", "B", "0", "1", "9", "-", "_", ".", "..", "%2e", "%2E", "%41", "%", "%zz", "/", "//", "?", "#", "&", "=", "+", ":", "@", "[", "]", "::1", "127", "255", "256", "0", "\"", "<", ">", "'", "`", "^", "{", "}", "|", "~", "!", "$", "*", ";", ",", "(", "\u{e9}", "\u{1F600}", " ", "\t", "\\", "%00",
+            "a", "B", "0", "1", "9", "-", "_", ".", "..", "%2e", "%2E", "%41", "%", "%zz", "/", "//", "?", "#", "&", "=", "+", ":", "@", "[", "]", "::1", "127", "255", "256", "0", "\"", "<", ">", "'", "`", "^", "{", "}", "|", "~", "!", "$", "*", ";", ",", "(", "\u{e9}", "\u{1F600}", " ", "\t", "\\", "%00", "xn--", "xn--zz", "xn--bcher-kva", "x", "0x",
         ];
-        const PREFIXES: &[&str] = &["http://", "https://", "HTTP://", "http://[", "https://h", "http://127.0.0.1", "https://a.b:", "http://[::1]"];
+        const PREFIXES: &[&str] = &["http://", "https://", "HTTP://", "http://[", "https://h", "http://127.0.0.1", "https://a.b:", "http://[::1]", "https://xn--", "http://a.xn--"];
         let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
         let mut next = move || {
             state ^= state << 13;
@@ -971,6 +1065,7 @@ mod tests {
             state
         };
         let mut accepted = 0;
+        let mut a_labels = 0;
         for _ in 0..20_000 {
             let mut input = PREFIXES[(next() % PREFIXES.len() as u64) as usize].to_string();
             for _ in 0..(next() % 10) {
@@ -978,10 +1073,16 @@ mod tests {
             }
             if HttpUrl::parse(&input).is_ok() {
                 accepted += 1;
-                agree(&input);
+                if url::Url::parse(&input).is_ok() {
+                    agree(&input);
+                } else {
+                    assert!(has_a_label(&input), "accepted here only, with no xn-- label: {input:?}");
+                    a_labels += 1;
+                }
             }
         }
         assert!(accepted > 1000, "the generator found only {accepted} accepted inputs");
+        assert!(a_labels > 0, "the generator made no xn-- label that url refuses");
     }
 
     #[test]
@@ -1109,9 +1210,14 @@ mod tests {
             assert_eq!(ours.path(), theirs.path(), "{input}");
             assert!(!bare.contains('@'), "{input}");
         }
-        for input in ["https://example.com/a@b", "https://example.com/?a@b", "https://example.com/#a@b", "mailto:a@b", "/a@b"] {
+        for input in ["https://example.com/a@b", "https://example.com/?a@b", "https://example.com/#a@b", "mailto:a@b", "/a@b", "/login?next=https://u@h.example/", "?next=https://u@h.example/", "#https://u@h.example/", "next/https://u@h", "a?b=c://u@h", "https://example.com\\u@evil.example/"] {
             assert_eq!(without_userinfo(input), None, "{input}");
         }
+        // A network-path reference has an authority, and the same reading.
+        assert_eq!(without_userinfo("//u:p@h.example:8443/p").as_deref(), Some("//h.example:8443/p"));
+        // The scheme is kept as written; the authority ends at a backslash.
+        assert_eq!(without_userinfo("HTTP://u@h.example/").as_deref(), Some("HTTP://h.example/"));
+        assert_eq!(without_userinfo("https://u@h.example\\x@y/").as_deref(), Some("https://h.example\\x@y/"));
     }
 
     #[test]
@@ -1138,6 +1244,18 @@ mod tests {
         let bad = ["", "api", "/api", "https://api.example/#f", "urn:a#b", "https://", "urn:a b", "urn:caf\u{e9}", "https://b\u{fc}cher.example/", "ftp://[::1/", "urn:a<b>"];
         for uri in bad {
             assert!(!is_absolute_uri_without_fragment(uri), "{uri}");
+        }
+        // Another scheme with an authority: refused wherever url refuses it,
+        // and accepted wherever url accepts it.
+        let refused = ["foo://h:abc/", "foo://h:99999/", "foo://h:65536", "foo://a@", "foo://a@/x", "foo://:80/", "foo://:", "foo://u:p@:1/", "foo://h:8a", "foo://h:80:90/", "foo://h:-1/"];
+        for uri in refused {
+            assert!(!is_absolute_uri_without_fragment(uri), "{uri}");
+            assert!(url::Url::parse(uri).is_err(), "url accepts {uri}");
+        }
+        let accepted = ["foo://h/", "foo://h:65535/x", "foo://h:/x", "foo://h:0", "foo://u@h/", "foo://u:p@h:1/", "foo:///x", "foo://", "foo://h?q", "foo://h:80?q", "file:///etc/hosts"];
+        for uri in accepted {
+            assert!(is_absolute_uri_without_fragment(uri), "{uri}");
+            assert!(url::Url::parse(uri).is_ok(), "url refuses {uri}");
         }
     }
 }

@@ -1144,6 +1144,7 @@ dependencies = [
  "hkdf",
  "hmac",
  "hpke",
+ "http",
  "iya-pep",
  "josekit",
  "k256",

@@ -88,6 +88,8 @@ tokio = { version = "1", features = ["rt", "macros"] }
 # The differential test of src/http_url.rs, which stands where url stood, and
 # the tests' and the agent example's reading of URLs.
 url = "2"
+# Its cross-check against http::Uri, what ureq 3 parses a URL into.
+http = "1"
 
 [package.metadata.docs.rs]
 all-features = true

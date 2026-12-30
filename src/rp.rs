@@ -870,7 +870,9 @@ impl RelyingParty {
         let allow = config.get("allowInsecure").is_some_and(is_exact_true);
         if !allow {
             let issuer = map_str(&config, "issuer");
-            if !issuer.is_empty() && scheme_of(&issuer) == "http" {
+            // Fails closed: scheme_of is empty for an http(s) URL that
+            // src/http_url.rs refuses, so only an https issuer passes.
+            if !issuer.is_empty() && scheme_of(&issuer) != "https" {
                 return Err(OidcError::new("config", "issuer must use https (set allowInsecure for a development provider)"));
             }
         }
@@ -889,7 +891,9 @@ impl RelyingParty {
         if !allow {
             for (name, value) in &metadata {
                 if let Some(text) = value.as_str() {
-                    if text.starts_with("http:") && (name.ends_with("endpoint") || name == "jwks_uri" || name == "issuer") {
+                    // The scheme as written, in any case: HTTP:// is plain http too.
+                    let plain = crate::http_url::scheme_of(text).is_some_and(|scheme| scheme == "http");
+                    if plain && (name.ends_with("endpoint") || name == "jwks_uri" || name == "issuer") {
                         return Err(OidcError::new("discovery", format!("{name} must use https: {text}")));
                     }
                 }
