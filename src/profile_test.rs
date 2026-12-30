@@ -423,7 +423,7 @@ fn mint(op: &Op, cfg: &OpCfg, row: &HashMap<String, String>, jkt: &str, token_ty
     let subject = cfg.subject.clone().unwrap_or_else(|| "user-1".into());
     let mut payload = json!({
         "iss": op.url, "sub": subject, "aud": CLIENT, "exp": now() + 300, "iat": now() + cfg.iat_offset,
-        "email": format!("{subject}@example.com"), "sid": "sid-1"
+        "email": format!("{subject}@example.com"), "email_verified": true, "sid": "sid-1"
     });
     if !row.get("nonce").map(String::is_empty).unwrap_or(true) {
         payload["nonce"] = json!(row["nonce"]);
@@ -1042,7 +1042,11 @@ fn the_session_store_can_be_replaced() {
     let (txn, query) = browse(&rp, AuthorizeOptions::default());
     rp.complete_session(&query, &txn, "x").unwrap();
     assert_eq!(*store.sets.lock().unwrap(), 1);
-    assert!(store.inner.get("x").is_some());
-    rp.remove_session("x");
+    // An application's store is handed the SHA-256 slot of the id (#93).
+    let key = rp.session_store_key("x");
+    assert_ne!(key, "x");
+    assert!(store.inner.get(&key).is_some());
     assert!(store.inner.get("x").is_none());
+    rp.remove_session("x");
+    assert!(store.inner.get(&key).is_none());
 }

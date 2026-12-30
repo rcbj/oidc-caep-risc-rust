@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Iya CyberSecurity Solutions, LLC
 // SPDX-License-Identifier: MIT
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -76,9 +76,159 @@ pub fn default_events_requested() -> Vec<String> {
         .collect()
 }
 
+/// The events that remove the affected sessions from the relying party's
+/// session cache (`ReceiverOptions::revoke_on`): the sessions this receiver
+/// tracked, and through the store's indexes every session of the person (or,
+/// for `session-revoked` naming a provider session, that session) in every
+/// process that shares the store. `token-claims-change` and
+/// `credential-change` are here because the cached tokens carry what changed:
+/// the next request refreshes or signs in again.
+pub fn default_revoking_events() -> Vec<String> {
+    ["sessionRevoked", "credentialChange", "tokenClaimsChange", "sessionsRevoked", "accountDisabled", "accountPurged", "credentialCompromise", "identifierChanged"].into_iter().map(Event::get).collect()
+}
+
 pub fn default_ending_events() -> Vec<String> {
     ["sessionRevoked", "accountDisabled", "accountPurged", "credentialCompromise", "sessionsRevoked"].into_iter().map(Event::get).collect()
 }
+
+/// Removes an event's sessions through the relying party's store (every
+/// process sharing it): for `session-revoked` naming a provider session, that
+/// session (of that person, when the event names one too); otherwise every
+/// session of the person.
+/// An error (a store or key error) means some may remain, and the SET is
+/// then not acknowledged, so the transmitter delivers it again.
+///
+/// `cutoff_ms` (a retried removal): only sessions signed in at or before it.
+///
+/// `owners`: for an account-wide event that names only a provider session,
+/// the people whose sessions carry it (tracked here or listed in the store);
+/// every session of theirs ends, and every session at that provider session.
+pub(crate) fn revoke_in_store(rp: &RelyingParty, event_type: &str, subject: &HashMap<String, String>, owners: &[String], cutoff_ms: Option<u64>) -> Result<usize, String> {
+    each_target(&index_targets(event_type, subject, owners), |kind, value| rp.remove_indexed_created_by(kind, value, cutoff_ms))
+}
+
+/// The session store's indexes an event's removal goes through.
+fn index_targets(event_type: &str, subject: &HashMap<String, String>, owners: &[String]) -> Vec<(String, String)> {
+    let person = subject.get("person").filter(|v| !v.is_empty());
+    let idp = subject.get("idpSession").filter(|v| !v.is_empty());
+    let one = |kind: &str, value: String| vec![(kind.to_string(), value)];
+    if event_type == Event::get("sessionRevoked") {
+        if let Some(idp) = idp {
+            return match person {
+                Some(person) => one("sub-sid", format!("{person}\n{idp}")),
+                None => one("sid", idp.clone()),
+            };
+        }
+    }
+    if let Some(person) = person {
+        return one("sub", person.clone());
+    }
+    if subject.get("email").is_some_and(|v| !v.is_empty()) {
+        return Vec::new();
+    }
+    let Some(idp) = idp else { return Vec::new() };
+    // The provider session's own sessions always, and every session of the
+    // people who own one there.
+    let mut targets = one("sid", idp.clone());
+    targets.extend(owners.iter().map(|owner| ("sub".to_string(), owner.clone())));
+    targets
+}
+
+// Every target is tried; the first error is reported at the end.
+fn each_target(targets: &[(String, String)], mut remove: impl FnMut(&str, &str) -> Result<usize, String>) -> Result<usize, String> {
+    let mut removed = 0;
+    let mut failed = None;
+    for (kind, value) in targets {
+        match remove(kind, value) {
+            Ok(n) => removed += n,
+            Err(e) => {
+                failed.get_or_insert(e);
+            }
+        }
+    }
+    match failed {
+        Some(e) => Err(e),
+        None => Ok(removed),
+    }
+}
+
+/// How long a SET whose removal fails stays unacknowledged (redelivered),
+/// from its first failure; after that it is refused and its removal goes on
+/// the local retry list.
+const REDELIVERY_BOUND_MS: u64 = 15 * 60_000;
+/// The most SETs whose first failure is remembered, and the most entries on
+/// the retry list (the oldest dropped, with a log line).
+const RETRY_MAX: usize = 10_000;
+/// Each poll retries at most this many entries, for at most this long.
+const RETRY_BUDGET_ENTRIES: usize = 100;
+const RETRY_BUDGET: Duration = Duration::from_secs(2);
+/// A retried removal ends only sessions signed in at or before the SET's
+/// `iat` (or its arrival) plus this.
+const RETRY_IAT_GRACE_MS: u64 = 60_000;
+
+/// A removal still owed: the event, its subject and the sign-in cutoff.
+#[derive(Clone)]
+struct RetryItem {
+    targets: Vec<(String, String)>,
+    /// The entries this process could not open at the first failure, with
+    /// their sign-in markers: past the bound, only these may still go, and
+    /// an unreadable entry not among them is a newer sign-in, kept. `None`
+    /// when the list could not be read then: the retry waits until a
+    /// listing can be read, and that listing becomes the capture.
+    marked: Option<Vec<(String, String)>>,
+    cutoff_ms: u64,
+    /// When the retry gives up (the entry is dropped, logged once).
+    deadline_ms: u64,
+}
+
+
+/// The unreadable entries under every target, or `None` if any target's
+/// list cannot be read.
+fn capture(rp: &RelyingParty, targets: &[(String, String)]) -> Option<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    for (kind, value) in targets {
+        out.extend(rp.unreadable_markers(kind, value)?);
+    }
+    Some(out)
+}
+
+/// SETs whose removal failed, and the removals on the local retry list.
+#[derive(Default)]
+struct Removals {
+    first_failure: HashMap<String, u64>,
+    /// What each SET in `first_failure` could not open then (slot, marker).
+    captured: HashMap<String, Option<Vec<(String, String)>>>,
+    deadline_logged: bool,
+    /// For a test: how long a removal stays on the retry list.
+    deadline_ms: Option<u64>,
+    order: VecDeque<String>,
+    /// Jtis evicted from `first_failure`: one that fails again is past the bound.
+    evicted: HashSet<String>,
+    evicted_order: VecDeque<String>,
+    list: VecDeque<RetryItem>,
+    logged: bool,
+    budget_logged: bool,
+    bound_ms: Option<u64>,
+    /// For a test: the bound of the first-failure map and the retry list.
+    cap: Option<usize>,
+    /// For a test: the entries a poll retries.
+    budget: Option<usize>,
+}
+
+/// A SET's `iat` in ms, when it is a finite, positive number of seconds
+/// a u64 of ms can hold; anything else is as if it were absent.
+pub(crate) fn valid_iat_ms(iat: Option<&Value>) -> Option<u64> {
+    let at = iat.and_then(as_f64)?;
+    (at.is_finite() && at > 0.0 && at < (u64::MAX / 1000) as f64).then(|| (at * 1000.0) as u64)
+}
+
+fn wall_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// The code of a SET that was neither acknowledged nor refused: a removal
+/// from the session store failed, and the transmitter delivers it again.
+const RETRY_LATER: &str = "ssf-retry";
 
 fn present<'a>(document: &'a JsonMap, names: &[&str]) -> Option<&'a Value> {
     names.iter().find_map(|name| document.get(*name).filter(|v| !v.is_null()))
@@ -148,7 +298,8 @@ pub fn subject_of(sub_id: Option<&JsonMap>, issuer: &str) -> HashMap<String, Str
     }
     let one = simple_subject(sub_id, issuer);
     let mut out = HashMap::new();
-    if let Some(person) = one.get("sub").filter(|v| !v.is_empty()) {
+    // A bare opaque subject is the person's sub.
+    if let Some(person) = one.get("sub").filter(|v| !v.is_empty()).or_else(|| one.get("opaque").filter(|v| !v.is_empty())) {
         out.insert("person".into(), person.clone());
     }
     if let Some(email) = one.get("email").filter(|v| !v.is_empty()) {
@@ -209,11 +360,18 @@ struct SessionIndex {
     max: usize,
     order: Vec<String>,
     sessions: HashMap<String, JsonMap>,
+    /// When each session was first tracked (its sign-in), kept when it is
+    /// tracked again (a refresh).
+    created: HashMap<String, u64>,
+    /// The write each session was last tracked by (every `add` is a new
+    /// one): what an end-sessions callback's forget compares against.
+    writes: HashMap<String, u64>,
+    next_write: u64,
 }
 
 impl SessionIndex {
     fn new(max: usize) -> Self {
-        Self { max: if max == 0 { 100_000 } else { max }, order: Vec::new(), sessions: HashMap::new() }
+        Self { max: if max == 0 { 100_000 } else { max }, order: Vec::new(), sessions: HashMap::new(), created: HashMap::new(), writes: HashMap::new(), next_write: 0 }
     }
 
     fn add(&mut self, session: JsonMap) {
@@ -243,6 +401,9 @@ impl SessionIndex {
                 let oldest = self.order.remove(0);
                 self.sessions.remove(&oldest);
             }
+            let sessions = &self.sessions;
+            self.created.retain(|key, _| sessions.contains_key(key));
+            self.writes.retain(|key, _| sessions.contains_key(key));
         }
         let mut stored = session;
         if let Some(email) = stored.get("email").and_then(|v| v.as_str()) {
@@ -252,13 +413,32 @@ impl SessionIndex {
         }
         if !self.sessions.contains_key(&local_id) {
             self.order.push(local_id.clone());
+            self.created.insert(local_id.clone(), wall_ms());
         }
+        self.next_write += 1;
+        self.writes.insert(local_id.clone(), self.next_write);
         self.sessions.insert(local_id, stored);
+    }
+
+    /// The write `local_id` was last tracked by, if it is tracked.
+    fn written(&self, local_id: &str) -> Option<u64> {
+        self.writes.get(local_id).copied()
+    }
+
+    /// `take`, only while `local_id` is still the write `written` named:
+    /// a sign-in tracked again since is kept.
+    fn take_if_written(&mut self, local_id: &str, written: u64) -> Option<JsonMap> {
+        if self.written(local_id) != Some(written) {
+            return None;
+        }
+        self.take(local_id)
     }
 
     /// Removes `local_id` and answers what was tracked under it.
     fn take(&mut self, local_id: &str) -> Option<JsonMap> {
         let taken = self.sessions.remove(local_id);
+        self.created.remove(local_id);
+        self.writes.remove(local_id);
         if taken.is_some() {
             self.order.retain(|key| key != local_id);
         }
@@ -282,6 +462,8 @@ impl SessionIndex {
             if let Some(exp) = value.get("expires_at").and_then(as_f64) {
                 if exp <= now {
                     self.sessions.remove(&key);
+                    self.created.remove(&key);
+                    self.writes.remove(&key);
                     continue;
                 }
             }
@@ -295,7 +477,7 @@ impl SessionIndex {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct SignalEvent {
     pub event_type: String,
     pub payload: JsonMap,
@@ -305,6 +487,24 @@ pub struct SignalEvent {
     pub ended: bool,
     pub iat: Option<f64>,
     pub txn: String,
+}
+
+/// Prints the event without the local session ids it ended, or the
+/// subject's values: only their count and kinds.
+impl std::fmt::Debug for SignalEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut kinds: Vec<&str> = self.subject.keys().map(String::as_str).collect();
+        kinds.sort_unstable();
+        f.debug_struct("SignalEvent")
+            .field("event_type", &self.event_type)
+            .field("jti", &self.jti)
+            .field("subject", &format_args!("[redacted: {}]", kinds.join(", ")))
+            .field("sessions", &format_args!("[{} redacted]", self.sessions.len()))
+            .field("ended", &self.ended)
+            .field("iat", &self.iat)
+            .field("txn", &self.txn)
+            .finish_non_exhaustive()
+    }
 }
 
 pub struct ReceiverOptions {
@@ -319,6 +519,9 @@ pub struct ReceiverOptions {
     pub scope: String,
     pub events_requested: Vec<String>,
     pub end_on: Vec<String>,
+    /// The events that remove the affected sessions from the relying party's
+    /// session cache (needs `relying_party`). Empty: `default_revoking_events()`.
+    pub revoke_on: Vec<String>,
     pub description: String,
     pub poll_interval_ms: i64,
     pub max_events: i64,
@@ -342,7 +545,7 @@ pub struct ReceiverOptions {
 
 impl Default for ReceiverOptions {
     fn default() -> Self {
-        Self { tls_ca: None, headers: None, relying_party: None, scope: String::new(), events_requested: Vec::new(), end_on: Vec::new(), description: String::new(), poll_interval_ms: 0, max_events: 0, on_error: None, add_subjects: true }
+        Self { tls_ca: None, headers: None, relying_party: None, scope: String::new(), events_requested: Vec::new(), end_on: Vec::new(), revoke_on: Vec::new(), description: String::new(), poll_interval_ms: 0, max_events: 0, on_error: None, add_subjects: true }
     }
 }
 
@@ -419,6 +622,7 @@ struct Shared {
     handlers: HashMap<String, Vec<Arc<dyn Fn(SignalEvent) + Send + Sync>>>,
     inflight_done: bool,
     inflight: Option<Arc<(Mutex<Option<Result<bool, String>>>, std::sync::Condvar)>>,
+    removals: Removals,
     /// What the stream carries for the PEP (`requested` or `excluded`), once
     /// known: a failed poll reports `down`, and the next good one this.
     #[cfg(feature = "pep")]
@@ -444,6 +648,7 @@ pub struct SignalsReceiver {
     scope: String,
     events_requested: Vec<String>,
     end_on: Vec<String>,
+    revoke_on: Vec<String>,
     description: String,
     poll_ms: i64,
     max_events: i64,
@@ -495,6 +700,7 @@ impl SignalsReceiver {
             handlers.insert(crate::pep::POLICIES_CHANGED_EVENT.to_string(), vec![handler]);
         }
         let end_on = if opts.end_on.is_empty() { default_ending_events() } else { opts.end_on };
+        let revoke_on = if opts.revoke_on.is_empty() { default_revoking_events() } else { opts.revoke_on };
         let poll = if opts.poll_interval_ms <= 0 { 5000 } else { opts.poll_interval_ms };
         let max_events = if opts.max_events <= 0 { 50 } else { opts.max_events };
         // The configuration's switch (resolve_config checked it is a boolean).
@@ -509,6 +715,7 @@ impl SignalsReceiver {
             scope: if opts.scope.is_empty() { "ssf.manage".to_string() } else { opts.scope },
             events_requested: events,
             end_on,
+            revoke_on,
             description: opts.description,
             poll_ms: poll,
             max_events,
@@ -528,6 +735,7 @@ impl SignalsReceiver {
                 handlers,
                 inflight_done: true,
                 inflight: None,
+                removals: Removals::default(),
                 #[cfg(feature = "pep")]
                 pep_stream: None,
                 health: ReceiverHealth { poll_interval_ms: poll, ..ReceiverHealth::default() },
@@ -548,7 +756,8 @@ impl SignalsReceiver {
     }
 
     /// Follows a local sign-in (`local_id`, `person`, `email`, `idp_session`,
-    /// `expires_at`). With `add_subjects`, a running receiver and a
+    /// `expires_at`). An `email` is matched against events, so it must be a
+    /// verified one (`Login::email` is set only when `email_verified`). With `add_subjects`, a running receiver and a
     /// transmitter that publishes `add_subject_endpoint`, it also calls Add
     /// Subject for the person, once per person: inline, on the caller's
     /// thread, bounded by the HTTP timeout, never retried. A refusal or a
@@ -698,6 +907,42 @@ impl SignalsReceiver {
         self.worker().poll_once()
     }
 
+    /// For a test: the redelivery bound, in ms.
+    #[cfg(test)]
+    pub(crate) fn set_redelivery_bound_ms(&self, ms: u64) {
+        self.shared.lock().unwrap_or_else(|e| e.into_inner()).removals.bound_ms = Some(ms);
+    }
+
+    /// For a test: the bound of the first-failure map and the retry list.
+    #[cfg(test)]
+    pub(crate) fn set_retry_cap(&self, cap: usize) {
+        self.shared.lock().unwrap_or_else(|e| e.into_inner()).removals.cap = Some(cap);
+    }
+
+    /// For a test: how long a removal stays on the retry list.
+    #[cfg(test)]
+    pub(crate) fn set_retry_deadline_ms(&self, ms: u64) {
+        self.shared.lock().unwrap_or_else(|e| e.into_inner()).removals.deadline_ms = Some(ms);
+    }
+
+    /// For a test: the entries a poll retries.
+    #[cfg(test)]
+    pub(crate) fn set_retry_budget(&self, entries: usize) {
+        self.shared.lock().unwrap_or_else(|e| e.into_inner()).removals.budget = Some(entries);
+    }
+
+    /// For a test: the deadline of each removal on the local retry list.
+    #[cfg(test)]
+    pub(crate) fn retry_deadlines_ms(&self) -> Vec<u64> {
+        self.shared.lock().unwrap_or_else(|e| e.into_inner()).removals.list.iter().map(|item| item.deadline_ms).collect()
+    }
+
+    /// For a test: how many removals are on the local retry list.
+    #[cfg(test)]
+    pub(crate) fn retry_list_len(&self) -> usize {
+        self.shared.lock().unwrap_or_else(|e| e.into_inner()).removals.list.len()
+    }
+
     pub fn verify(&self, state: &str) -> Result<(), OidcError> {
         self.worker().verify(state)
     }
@@ -710,6 +955,7 @@ impl SignalsReceiver {
             relying_party: self.relying_party.clone(),
             scope: self.scope.clone(),
             end_on: self.end_on.clone(),
+            revoke_on: self.revoke_on.clone(),
             poll_ms: self.poll_ms,
             max_events: self.max_events,
             on_error: self.on_error.clone(),
@@ -730,6 +976,7 @@ struct Worker {
     relying_party: Option<Arc<RelyingParty>>,
     scope: String,
     end_on: Vec<String>,
+    revoke_on: Vec<String>,
     poll_ms: i64,
     max_events: i64,
     on_error: Option<Arc<dyn Fn(&str) + Send + Sync>>,
@@ -909,7 +1156,18 @@ impl Worker {
     /// One poll, single-flight: a caller that finds no poll in flight runs it on its
     /// own thread (no thread is spawned per poll); one that finds a poll in flight
     /// waits for that poll's result.
+    /// One poll that started after this call did: a caller that arrives
+    /// while a poll is in flight waits for it, then joins (or starts) the
+    /// next, so what the transmitter held when it was called is delivered.
     fn poll_once(&self) -> Result<bool, OidcError> {
+        let (result, mine) = self.poll_flight();
+        if mine {
+            return result;
+        }
+        self.poll_flight().0
+    }
+
+    fn poll_flight(&self) -> (Result<bool, OidcError>, bool) {
         type Flight = Arc<(Mutex<Option<Result<bool, String>>>, Condvar)>;
         let (flight, mine): (Flight, bool) = {
             let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -942,16 +1200,17 @@ impl Worker {
             self.record_poll(&result);
             release.1 = Some(result.as_ref().map(|more| *more).map_err(|err| err.message.clone()));
             drop(release);
-            return result;
+            return (result, true);
         }
         let mut slot = flight.0.lock().unwrap_or_else(|e| e.into_inner());
         while slot.is_none() {
             slot = flight.1.wait(slot).unwrap_or_else(|e| e.into_inner());
         }
-        match slot.clone().unwrap() {
+        let result = match slot.clone().unwrap() {
             Ok(more) => Ok(more),
             Err(message) => Err(OidcError::new("ssf", message)),
-        }
+        };
+        (result, false)
     }
 
     fn record_poll(&self, result: &Result<bool, OidcError>) {
@@ -986,6 +1245,7 @@ impl Worker {
     }
 
     fn poll_now(&self) -> Result<bool, OidcError> {
+        self.retry_removals();
         let (stream, ack, set_errs) = {
             let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
             let stream = shared.stream.clone().unwrap_or_default();
@@ -1019,6 +1279,11 @@ impl Worker {
                 continue;
             };
             if let Err(err) = self.handle(jti, token) {
+                if err.code == RETRY_LATER {
+                    // Neither acknowledged nor refused: delivered again.
+                    self.report(&format!("ssf: SET {jti} not acknowledged: {err}"));
+                    continue;
+                }
                 self.report(&format!("ssf: SET {jti} refused: {err}"));
                 let code = if err.code == "signature" { "invalid_key" } else { "invalid_request" };
                 let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -1044,6 +1309,145 @@ impl Worker {
         shared.ack = merged;
         for (key, value) in set_errs {
             shared.errs.entry(key).or_insert(value);
+        }
+    }
+
+    /// Records a failed removal; answers whether the SET is past the
+    /// redelivery bound (then its removal is on the local retry list).
+    ///
+    /// A SET issued more than the bound ago is past it too, whatever the
+    /// first-failure map remembers (a jti pushed out of it and out of the
+    /// evicted set gets no fresh window).
+    fn removal_failed(&self, rp: &RelyingParty, jti: &str, targets: &[(String, String)], cutoff_ms: u64, iat_ms: u64) -> bool {
+        let now = wall_ms();
+        // A retry gives up once every session it could still end has passed
+        // its absolute lifetime: the bound, that lifetime and a minute from
+        // the first failure.
+        let first_failure = self.shared.lock().unwrap_or_else(|e| e.into_inner()).removals.first_failure.get(jti).copied().unwrap_or(now);
+        // What cannot be opened now; kept only from a SET's first failure.
+        // A capture whose list could not be read is taken again at the next
+        // failure that can read it.
+        let unreadable: Option<Vec<(String, String)>> = {
+            let known = matches!(self.shared.lock().unwrap_or_else(|e| e.into_inner()).removals.captured.get(jti), Some(Some(_)));
+            if known {
+                None
+            } else {
+                capture(rp, targets)
+            }
+        };
+        let mut lines = Vec::new();
+        let past = {
+            let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            let removals = &mut shared.removals;
+            let bound = removals.bound_ms.unwrap_or(REDELIVERY_BOUND_MS);
+            let deadline = first_failure.saturating_add(bound).saturating_add(rp.absolute_lifetime_ms()).saturating_add(60_000);
+            let cap = removals.cap.unwrap_or(RETRY_MAX);
+            let past = if removals.evicted.contains(jti) || now.saturating_sub(iat_ms) > bound {
+                true
+            } else if let Some(first) = removals.first_failure.get(jti).copied() {
+                if unreadable.is_some() && !matches!(removals.captured.get(jti), Some(Some(_))) {
+                    removals.captured.insert(jti.to_string(), unreadable.clone());
+                }
+                now.saturating_sub(first) >= bound
+            } else {
+                removals.first_failure.insert(jti.to_string(), now);
+                removals.captured.insert(jti.to_string(), unreadable.clone());
+                removals.order.push_back(jti.to_string());
+                while removals.first_failure.len() > cap {
+                    let Some(oldest) = removals.order.pop_front() else { break };
+                    removals.captured.remove(&oldest);
+                    if removals.first_failure.remove(&oldest).is_some() {
+                        removals.evicted.insert(oldest.clone());
+                        removals.evicted_order.push_back(oldest);
+                        while removals.evicted.len() > cap {
+                            let Some(gone) = removals.evicted_order.pop_front() else { break };
+                            removals.evicted.remove(&gone);
+                        }
+                    }
+                }
+                false
+            };
+            if past {
+                removals.first_failure.remove(jti);
+                removals.evicted.remove(jti);
+                // The entries captured at the first failure; a SET with none
+                // (evicted, or past the bound at once) captures them now.
+                let marked = removals.captured.remove(jti).flatten().or(unreadable);
+                removals.list.push_back(RetryItem { targets: targets.to_vec(), marked, cutoff_ms, deadline_ms: removals.deadline_ms.map_or(deadline, |ms| now.saturating_add(ms)) });
+                if removals.list.len() > cap {
+                    removals.list.pop_front();
+                    lines.push("ssf: the removal retry list is full; its oldest entry was dropped".to_string());
+                }
+                if !removals.logged {
+                    removals.logged = true;
+                    lines.push(format!("ssf: a session removal is past its {} min redelivery bound; it is retried at each poll", bound / 60_000));
+                }
+            }
+            past
+        };
+        for line in lines {
+            self.report(&line);
+        }
+        past
+    }
+
+    /// Retries the removals on the local retry list, at most
+    /// `RETRY_BUDGET_ENTRIES` or `RETRY_BUDGET` per poll; one that fails
+    /// again goes to the back, so every entry gets its turn.
+    fn retry_removals(&self) {
+        let Some(rp) = &self.relying_party else { return };
+        let started = Instant::now();
+        let mut tried = 0;
+        // Each listed entry once at most, so a failing one is not tried
+        // again in the same poll.
+        let (listed, budget) = {
+            let shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            (shared.removals.list.len(), shared.removals.budget.unwrap_or(RETRY_BUDGET_ENTRIES))
+        };
+        loop {
+            if tried >= listed {
+                break;
+            }
+            if tried >= budget || started.elapsed() >= RETRY_BUDGET {
+                let (left, first) = {
+                    let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+                    let first = !shared.removals.budget_logged;
+                    shared.removals.budget_logged = true;
+                    (shared.removals.list.len(), first)
+                };
+                if left > 0 && first {
+                    self.report(&format!("ssf: the removal retry budget ({RETRY_BUDGET_ENTRIES} entries or {} s a poll) ran out with {left} still listed; the rest wait for the next poll", RETRY_BUDGET.as_secs()).replace(&format!("({RETRY_BUDGET_ENTRIES} "), &format!("({budget} ")));
+                }
+                break;
+            }
+            tried += 1;
+            let item = {
+                let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+                shared.removals.list.pop_front()
+            };
+            let Some(mut item) = item else { break };
+            if wall_ms() > item.deadline_ms {
+                let first = {
+                    let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+                    !std::mem::replace(&mut shared.removals.deadline_logged, true)
+                };
+                if first {
+                    self.report("ssf: a session removal reached its retry deadline and was dropped");
+                }
+                continue;
+            }
+            if item.marked.is_none() {
+                // Nothing was captured: the first listing that can be read is.
+                item.marked = capture(rp, &item.targets);
+            }
+            let done = match &item.marked {
+                None => false,
+                Some(marked) => each_target(&item.targets, |kind, value| rp.remove_indexed_past_bound(kind, value, item.cutoff_ms, marked)).is_ok(),
+            };
+            if !done {
+                let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+                shared.removals.list.push_back(item);
+            }
         }
     }
 
@@ -1100,7 +1504,32 @@ impl Worker {
                 body_map.get("subject").and_then(as_map).cloned()
             };
             let subject = subject_of(subject_src.as_ref(), &issuer);
-            let sessions = self.sessions_for(&event_type, &subject);
+            // The sign-in cutoff: a SET ends only sessions signed in at or
+            // before the earlier of its iat and its arrival (its first
+            // failure, if it failed before) plus a minute; an unknown sign-in
+            // time counts as covered.
+            let (retried, first) = {
+                let shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+                let first = shared.removals.first_failure.get(jti).copied();
+                (first.is_some() || shared.removals.evicted.contains(jti), first)
+            };
+            let arrival = first.unwrap_or_else(wall_ms);
+            let iat_ms = valid_iat_ms(payload.get("iat")).unwrap_or(arrival);
+            let cutoff = iat_ms.min(arrival).saturating_add(RETRY_IAT_GRACE_MS);
+            let _ = retried;
+            let mut sessions = {
+                let found = self.sessions_for(&event_type, &subject);
+                let index = self.index.lock().unwrap_or_else(|e| e.into_inner());
+                found.into_iter().filter(|local_id| index.created.get(local_id).map_or(true, |at| *at <= cutoff)).collect::<Vec<_>>()
+            };
+            // The write each session was tracked by, read before anything is
+            // removed: a re-track landing after this (during the removals or
+            // the callback) is a new sign-in, and stays followed.
+            let written: HashMap<String, u64> = {
+                let index = self.index.lock().unwrap_or_else(|e| e.into_inner());
+                sessions.iter().filter_map(|local_id| Some((local_id.clone(), index.written(local_id)?))).collect()
+            };
+            let owners = self.owners_of_session(&event_type, &subject);
             let mut ended = self.end_on.iter().any(|item| item == &event_type) && !sessions.is_empty();
             let mut event = SignalEvent {
                 event_type: event_type.clone(),
@@ -1112,6 +1541,50 @@ impl Worker {
                 iat: payload.get("iat").and_then(as_f64),
                 txn: payload.get("txn").and_then(|v| v.as_str()).unwrap_or("").to_string(),
             };
+            // The library's own removals run first, then the application's
+            // callbacks; a callback that throws is logged and the SET acked.
+            if self.revoke_on.iter().any(|item| item == &event_type) {
+                if let Some(rp) = &self.relying_party {
+                    let only_until = Some(cutoff);
+                    let removed: Vec<String> = sessions.iter().filter(|local_id| rp.remove_session_created_by(local_id, only_until)).cloned().collect();
+                    sessions = removed.clone();
+                    event.sessions = sessions.clone();
+                    ended = ended && !sessions.is_empty();
+                    event.ended = ended;
+                    match revoke_in_store(rp, &event_type, &event.subject, &owners, only_until) {
+                        Ok(_) => {
+                            let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+                            shared.removals.first_failure.remove(jti);
+                            shared.removals.captured.remove(jti);
+                            shared.removals.evicted.remove(jti);
+                        }
+                        Err(e) => {
+                            let message = format!("the sessions of a {event_type} event could not all be removed from the session store ({e})");
+                            // The sessions already removed have left the index,
+                            // so a redelivery would never name them: the
+                            // application hears of them now.
+                            if ended && !removed.is_empty() {
+                                let partial = { let mut partial = event.clone(); partial.ended = true; partial };
+                                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.on_end)(removed.clone(), partial)));
+                                if result.is_err() {
+                                    self.report(&format!("ssf: onEndSessions threw for {event_type} (SET {jti}, sessions removed before a failed removal)"));
+                                }
+                                let gone: Vec<JsonMap> = {
+                                    let mut index = self.index.lock().unwrap_or_else(|e| e.into_inner());
+                                    removed.iter().filter_map(|local_id| index.take_if_written(local_id, *written.get(local_id)?)).collect()
+                                };
+                                for session in &gone {
+                                    self.reconcile_subject(session);
+                                }
+                            }
+                            if self.removal_failed(rp, jti, &index_targets(&event_type, &event.subject, &owners), cutoff, iat_ms) {
+                                return Err(OidcError::new("ssf", format!("{message}; past the redelivery bound, the removal is retried locally")));
+                            }
+                            return Err(OidcError::new(RETRY_LATER, message));
+                        }
+                    }
+                }
+            }
             if ended {
                 if let Some(rp) = &self.relying_party {
                     for local_id in &sessions {
@@ -1127,7 +1600,9 @@ impl Worker {
                     self.shared.lock().unwrap_or_else(|e| e.into_inner()).health.sessions_ended += sessions.len() as u64;
                     let gone: Vec<JsonMap> = {
                         let mut index = self.index.lock().unwrap_or_else(|e| e.into_inner());
-                        sessions.iter().filter_map(|local_id| index.take(local_id)).collect()
+                        // A sign-in tracked again while the callback ran is a
+                        // new one, and stays followed.
+                        sessions.iter().filter_map(|local_id| index.take_if_written(local_id, *written.get(local_id)?)).collect()
                     };
                     // On the poll thread, inline: Remove Subject for a person
                     // whose last sign-in here the event ended.
@@ -1156,6 +1631,7 @@ impl Worker {
         if event_type == Event::get("verification") || event_type == Event::get("streamUpdated") {
             return Vec::new();
         }
+        let mut by_session = Vec::new();
         if let Some(idp) = subject.get("idpSession").filter(|v| !v.is_empty()) {
             // When the event also names the person, a session of somebody else
             // that happens to carry the same provider session id is not theirs.
@@ -1166,9 +1642,12 @@ impl Worker {
                     mine.is_empty() || mine == *p
                 })
             });
-            if !found.is_empty() || event_type == Event::get("sessionRevoked") {
+            // Only CAEP session-revoked is about one session; every other
+            // event naming `{user, session}` is about the whole account.
+            if event_type == Event::get("sessionRevoked") {
                 return found;
             }
+            by_session = found;
         }
         if let Some(person) = subject.get("person").filter(|v| !v.is_empty()) {
             return self.index.lock().unwrap_or_else(|e| e.into_inner()).find(|session| map_str(session, "person") == *person);
@@ -1177,7 +1656,43 @@ impl Worker {
             let wanted = email.to_ascii_lowercase();
             return self.index.lock().unwrap_or_else(|e| e.into_inner()).find(|session| map_str(session, "email") == wanted);
         }
-        Vec::new()
+        // An account-wide event that names only a session: every session
+        // of the people who own a session there, and that session's alone
+        // when nobody does.
+        let owners: HashSet<String> = self.owners_of_session(event_type, subject).into_iter().collect();
+        if owners.is_empty() {
+            return by_session;
+        }
+        let mut out = self.index.lock().unwrap_or_else(|e| e.into_inner()).find(|session| owners.contains(&map_str(session, "person")));
+        for local_id in by_session {
+            if !out.contains(&local_id) {
+                out.push(local_id);
+            }
+        }
+        out
+    }
+
+    /// For an account-wide event that names only a provider session: the
+    /// people whose sessions carry it, tracked here or listed in the shared
+    /// store by any process.
+    fn owners_of_session(&self, event_type: &str, subject: &HashMap<String, String>) -> Vec<String> {
+        let named = |key: &str| subject.get(key).is_some_and(|v| !v.is_empty());
+        if event_type == Event::get("sessionRevoked") || named("person") || named("email") || !named("idpSession") {
+            return Vec::new();
+        }
+        let idp = subject.get("idpSession").cloned().unwrap_or_default();
+        let mut owners: Vec<String> = {
+            let index = self.index.lock().unwrap_or_else(|e| e.into_inner());
+            index.sessions.values().filter(|session| map_str(session, "idp_session") == idp).map(|session| map_str(session, "person")).filter(|p| !p.is_empty()).collect()
+        };
+        // And the people the shared store lists there, signed in through
+        // any process.
+        if let Some(rp) = &self.relying_party {
+            owners.extend(rp.subjects_with_sid(&idp));
+        }
+        owners.sort();
+        owners.dedup();
+        owners
     }
 
     fn verify(&self, state: &str) -> Result<(), OidcError> {
